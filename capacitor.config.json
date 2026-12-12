@@ -1,0 +1,6 @@
+{
+  "appId": "com.vivek.levelup",
+  "appName": "LevelUp",
+  "webDir": "www",
+  "android": { "backgroundColor": "#0f172a" }
+}
