@@ -15,7 +15,12 @@ const dow = s => parse(s).getDay();
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const DAYN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const nice = s => { const d = parse(s); return DAYN[d.getDay()] + ' ' + d.getDate() + ' ' + d.toLocaleString('en', { month: 'short' }); };
+// ---------- BS (Bikram Sambat) calendar: month lengths verified against nepali-date-converter; 2083/1/1 = 2026-04-14 ----------
+const BSM=['Baisakh','Jestha','Ashadh','Shrawan','Bhadra','Ashwin','Kartik','Mangsir','Poush','Magh','Falgun','Chaitra'];
+const BST={"2083":[31,31,32,31,31,31,30,29,30,29,30,30],"2084":[31,31,32,31,31,30,30,30,29,30,30,30],"2085":[31,32,31,32,30,31,30,30,29,30,30,30]};
+function toBS(ad){let n=diff(ad,'2026-04-14');if(n<0)return null;for(const y of Object.keys(BST)){const L=BST[y];for(let m=0;m<12;m++){if(n<L[m])return{y:+y,m:m,d:n+1};n-=L[m];}}return null;}
+const bsTxt=ad=>{if(!ad)return '';const b=toBS(ad);return b?`${b.d} ${BSM[b.m]} ${b.y} BS`:'';};
+const nice = s => { const d = parse(s), b = toBS(s); return DAYN[d.getDay()] + ' ' + (b ? b.d + ' ' + BSM[b.m] + ' (' : '') + d.getDate() + ' ' + d.toLocaleString('en', { month: 'short' }) + (b ? ')' : ''); };
 const first = (set, from) => { let i = from; while (set.has(i)) i++; return i; };
 
 // ---------- plan data ----------
@@ -222,7 +227,7 @@ const bar = (p, cls) => `<div class="bar"><i class="${cls || ''}" style="width:$
 
 function welcome() {
   return card('', `<h1>LevelUp</h1><p class="muted">Study · Health · Habits. Your 75-day clock starts on the date you pick; Day 1 is that date.</p>
-  <label>First record / Day 1</label><input type="date" id="sd" value="${today()}">
+  <label>First record / Day 1</label><input type="date" id="sd" value="${today()}"><div class="muted" id="sdbs">${bsTxt(today())}</div>
   <button class="btn" data-act="start">Start my 75 days</button>`);
 }
 function vToday(S, T) {
@@ -303,7 +308,7 @@ function vSet(S, T) {
     <label>Apps Script web-app URL</label><input id="url" value="${esc(c.url)}" placeholder="https://script.google.com/macros/s/…/exec">
     <label>Secret word (same as in Code.gs)</label><input id="tok" value="${esc(c.token)}">
     <button class="btn" data-act="saveCfg">Save & sync</button>`);
-  h += card('', `<h2>Exam date (optional)</h2><input type="date" id="ex" value="${S.exam || ''}"><button class="btn ghost" data-act="exam">Save exam date</button>`);
+  h += card('', `<h2>Exam date (optional)</h2><input type="date" id="ex" value="${S.exam || ''}"><div class="muted" id="exbs">${bsTxt(S.exam)}</div><button class="btn ghost" data-act="exam">Save exam date</button>`);
   h += card('', `<h2>Reset an exercise</h2><p class="muted">After the target is reached (or after losing track) restart a cycle with a fresh 75-day window.</p>` +
     ['run', 'push', 'pull'].map(c => `<div class="line"><span>${ICON[c]} ${NAME[c]}</span><span><button class="sm" data-act="reset" data-c="${c}" data-l="beginner">Beginner</button> <button class="sm" data-act="reset" data-c="${c}" data-l="intermediate">Intermediate</button></span></div>`).join(''));
   h += card('', `<h2>Backup</h2><button class="btn ghost" data-act="export">Download my data (JSON)</button><p class="muted">${DB.events.length} records on this phone.</p>`);
@@ -363,6 +368,8 @@ function act(a, d) {
   }
   else if (a === 'export') { const u = URL.createObjectURL(new Blob([JSON.stringify(DB.events, null, 1)], { type: 'application/json' })); const l = document.createElement('a'); l.href = u; l.download = 'levelup-' + today() + '.json'; l.click(); }
 }
+
+document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'sd' || t.id === 'ex') { const el = $('#' + t.id + 'bs'); if (el) el.textContent = bsTxt(t.value); } });
 
 // ---------- sync ----------
 let syncing = false;
