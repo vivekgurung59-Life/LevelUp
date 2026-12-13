@@ -19,6 +19,8 @@ jobs:
           f=android/app/src/main/AndroidManifest.xml
           grep -q POST_NOTIFICATIONS $f || sed -i 's#</manifest>#    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n</manifest>#' $f
       - run: npx cap sync android
+      - name: Install LevelUp app icon
+        run: cp -r res/. android/app/src/main/res/
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
