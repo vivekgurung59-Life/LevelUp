@@ -156,7 +156,7 @@ DB.cfg = Object.assign({ token: '', r1: '09:00', r2: '19:00', offline: false }, 
 delete DB.cfg.url;
 DB.cursor = DB.cursor || 0; DB.sent = DB.sent || {}; DB.shown = DB.shown || {}; DB.dev = DB.dev || uid();
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(DB)); } catch (e) { } };
-let SYNC = DB.cfg.token ? 'busy' : 'none', BOOTING = !!DB.cfg.token && !DB.events.length, NPERM = 'unknown', TAB = 'today';
+let SYNC = DB.cfg.token ? 'busy' : 'none', BOOTING = !!DB.cfg.token && !DB.events.length, NPERM = 'unknown', TAB = 'today', LASTTAB = '';
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 const t12 = hm => { const [h, m] = hm.split(':').map(Number); return (h % 12 || 12) + ':' + pad(m) + ' ' + (h < 12 ? 'AM' : 'PM'); };
 const clock = ts => ts ? new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
@@ -164,6 +164,8 @@ const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 const refTxt = r => r === 'all' ? 'All chapters' : r.startsWith('pp') ? 'Pages ' + r.slice(2) : r.startsWith('§') ? 'Section ' + r.slice(1) : r;
 const bookTxt = b => b === 'All units' ? '' : b.replace(/^Book Ch(\d+).*/, 'Chapter $1');
 const where = x => [bookTxt(x.book), refTxt(x.ref)].filter(Boolean).join(' · ');
+const relDay = (s, T) => { if (s === T) return 'Today'; if (s === addDays(T, 1)) return 'Tomorrow'; const b = toBS(s), d = parse(s); return DAYN[d.getDay()] + ' ' + (b ? b.d + ' ' + BSM[b.m] : d.getDate() + ' ' + MON[d.getMonth()]); };
+const adShort = s => { const d = parse(s); return d.getDate() + ' ' + MON[d.getMonth()]; };
 
 function addEvent(e) { e.id = uid(); e.ts = Date.now(); DB.events.push(e); save(); render(); syncSoon(); }
 
@@ -172,7 +174,10 @@ function reduce() {
   const S = { start: null, edu: new Set(), over: {}, cyc: {}, log: [] };
   const setOf = c => c === 'edu' ? S.edu : (S.cyc[c] ? S.cyc[c].set : null);
   for (const e of evs) {
-    if (e.type === 'start') { if (!S.start) { S.start = e.date; FIT.forEach(c => S.cyc[c] = { from: e.date, off: 0, set: new Set() }); } }
+    if (e.type === 'start') {
+      if (!S.start) { S.start = e.date; FIT.forEach(c => S.cyc[c] = { from: e.date, off: 0, set: new Set() }); }
+      else if (e.override) { const old = S.start; S.start = e.date; FIT.forEach(c => { if (S.cyc[c].from === old) S.cyc[c].from = e.date; }); }
+    }
     else if (e.type === 'done') {
       const st = setOf(e.cat); if (!st) continue;
       if (!st.has(e.n)) { st.add(e.n); S.log.push({ cat: e.cat, n: e.n, date: e.date, ts: e.ts }); }
@@ -247,7 +252,7 @@ const CSS = `
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--tx);font:18px/1.5 system-ui,-apple-system,Roboto,sans-serif}
 body{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
-#app{max-width:560px;margin:0 auto;padding:22px 16px 8px}
+#app{max-width:560px;margin:0 auto;padding:76px 16px 8px}
 h1{font-size:32px;line-height:1.15;margin:4px 0 6px;font-weight:800}
 h2{font-size:24px;line-height:1.25;margin:8px 0 4px;font-weight:700}
 h3.gh{font-size:15px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu);margin:22px 4px 10px}
@@ -283,12 +288,15 @@ input{width:100%;padding:14px;border-radius:14px;border:2px solid var(--line);ba
 #nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#0a101d;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
 #nav button{flex:1;height:66px;background:none;border:0;color:var(--mu);font:600 15px system-ui,Roboto,sans-serif;position:relative}
 #nav button.on{color:var(--blue);box-shadow:inset 0 3px 0 var(--blue)}
-.badge{position:absolute;top:8px;right:50%;margin-right:-34px;min-width:20px;height:20px;border-radius:10px;background:var(--red);color:#fff;font-size:12px;line-height:20px;padding:0 5px}.badge:empty{display:none}
+.lbl{position:relative;display:inline-block}.badge{position:absolute;top:-13px;right:-5px;min-width:18px;height:18px;border-radius:9px;background:var(--red);color:#fff;font-size:12px;font-weight:700;line-height:18px;padding:0 4px;text-align:center}.badge:empty{display:none}
 .back{display:none;position:fixed;inset:0;background:#000b;align-items:flex-end;justify-content:center;z-index:20}
 .sheet{width:100%;max-width:560px;background:var(--card);border-radius:28px 28px 0 0;padding:24px 20px calc(24px + env(safe-area-inset-bottom))}
 #toast{position:fixed;left:16px;right:16px;bottom:96px;max-width:528px;margin:0 auto;background:#e2e8f0;color:#0b1220;border-radius:18px;padding:14px 18px;display:none;justify-content:space-between;align-items:center;font-weight:700;z-index:30}
 #toast.show{display:flex}#toast button{background:none;border:0;color:#1d4ed8;font:800 17px system-ui,Roboto,sans-serif;padding:6px 4px}
 .center{text-align:center;padding-top:12vh}
+#bar{position:fixed;top:0;left:0;right:0;height:54px;background:var(--bg);display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:6;border-bottom:1px solid var(--line)}
+#bar b{font-size:21px;font-weight:800}#bar .pill{font-size:14px;padding:7px 13px}
+.when{display:flex;flex-direction:column;align-items:flex-end;text-align:right}
 `;
 const TABS = [['today', 'Today'], ['plan', 'Plan'], ['remind', 'Reminders'], ['prog', 'Progress'], ['set', 'Settings']];
 function buildShell() {
@@ -296,7 +304,8 @@ function buildShell() {
   const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
   const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = '#0b1220';
   const md = $('#modal'); if (md) md.remove();
-  $('#nav').innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}">${l}<span class="badge" id="b-${k}"></span></button>`).join('');
+  $('#nav').innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}"><span class="lbl">${l}<span class="badge" id="b-${k}"></span></span></button>`).join('');
+  const tb = document.createElement('div'); tb.id = 'bar'; tb.innerHTML = '<b>LevelUp</b><span class="pill" id="pill" data-tab="set"></span>'; document.body.insertBefore(tb, document.body.firstChild);
   const sh = document.createElement('div'); sh.id = 'sheet'; sh.className = 'back'; document.body.appendChild(sh);
   const tt = document.createElement('div'); tt.id = 'toast'; document.body.appendChild(tt);
 }
@@ -332,11 +341,10 @@ function welcomeView() {
 function loadingView() { return `<div class="center"><h1>LevelUp</h1><p class="sub">Loading your data from Google Sheet…</p></div>`; }
 
 function hero(S, T) {
-  const dayN = Math.max(1, diff(T, S.start) + 1), left = diff(addDays(S.start, 74), T), b = toBS(T), d = parse(T), before = diff(T, S.start) < 0;
-  const pill = SYNC === 'ok' ? ['ok', 'Saved'] : SYNC === 'busy' ? ['warn', 'Saving…'] : SYNC === 'secret' || SYNC === 'none' ? ['bad', 'Not connected'] : ['warn', 'Offline'];
-  return `<div class="hero"><div class="top"><span class="sub">${FULLD[dow(T)]}</span><span class="pill ${pill[0]}" data-tab="set">${pill[1]}</span></div>
+  const dayN = Math.max(1, diff(T, S.start) + 1), left = diff(addDays(S.start, 74), T), b = toBS(T), d = parse(T), before = diff(T, S.start) < 0, rs = relDay(S.start, T);
+  return `<div class="hero"><div class="sub">${FULLD[dow(T)]}</div>
     <h1>${b ? b.d + ' ' + BSM[b.m] + ' ' + b.y : nice(T)}</h1>
-    <div class="sub">${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()} · ${before ? 'Day 1 starts ' + nice(S.start) : 'Day ' + Math.min(dayN, 75) + ' of 75' + (left > 0 ? ' · ' + plural(left, 'day') + ' left' : '')}</div>${bar(before ? 0 : dayN / 75 * 100, 'b')}</div>`;
+    <div class="sub">${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()} · ${before ? 'Day 1 starts ' + (rs === 'Today' || rs === 'Tomorrow' ? rs.toLowerCase() : rs) : 'Day ' + Math.min(dayN, 75) + ' of 75' + (left > 0 ? ' · ' + plural(left, 'day') + ' left' : '')}</div>${bar(before ? 0 : dayN / 75 * 100, 'b')}</div>`;
 }
 function vToday(S, T) {
   const E = eduTask(S, T), tasks = FIT.map(c => fitTask(S, c, T));
@@ -367,9 +375,9 @@ function vToday(S, T) {
   // coming up
   const next = [];
   if (!E.complete && !(E.avail && !E.future)) { const w = E.future ? E.ov.date : (E.planned > T ? E.planned : addDays(T, 1)); next.push({ w, name: 'Study', sub: `Day ${E.d} · ${E.item.title}` }); }
-  tasks.filter(t => !t.today).forEach(t => next.push({ w: t.due, name: NAME[t.c], sub: t.ov && t.ov.date >= T ? cap(t.ov.period) : '' }));
+  tasks.filter(t => !t.today).forEach(t => next.push({ w: t.due, name: NAME[t.c], sub: t.ov && t.ov.date >= T ? 'Moved · ' + t.ov.period : '' }));
   next.sort((a, b) => a.w < b.w ? -1 : a.w > b.w ? 1 : 0);
-  if (next.length) h += `<h3 class="gh">Coming up</h3>` + card('', next.slice(0, 4).map(x => `<div class="line"><div><b>${x.name}</b>${x.sub ? `<div class="sub small">${esc(x.sub)}</div>` : ''}</div><span class="sub">${nice(x.w)}</span></div>`).join(''));
+  if (next.length) h += `<h3 class="gh">Coming up</h3>` + card('', next.slice(0, 4).map(x => `<div class="line"><div><b>${x.name}</b>${x.sub ? `<div class="sub small">${esc(x.sub)}</div>` : ''}</div><span class="when"><b>${relDay(x.w, T)}</b><span class="sub small">${adShort(x.w)}</span></span></div>`).join(''));
   return h;
 }
 function vPlan(S, T) {
@@ -405,20 +413,31 @@ function vProg(S, T) {
   h += `<h3 class="gh">Done so far</h3>` + card('', rec.length ? rec.map(x => `<div class="line"><div><b>${x.cat === 'edu' ? 'Study · Day ' + x.n : NAME[x.cat]}</b><div class="sub small">${nice(x.date)}</div></div>${x.date === T && !x.old ? `<button class="sm" data-act="undo" data-c="${x.cat}" data-n="${x.n}">Undo</button>` : ''}</div>`).join('') : `<p class="sub">Nothing done yet. Your finished tasks will appear here.</p>`);
   return h;
 }
+const friendly = m => /timed out/i.test(m) ? 'Google took too long to answer.' : /bad reply/i.test(m) ? 'Google sent an unexpected reply.' : /fetch|network|failed|load/i.test(m) ? 'Could not reach Google.' : 'Something went wrong.';
+function pillState() {
+  if (!DB.cfg.token) return ['bad', 'Not connected'];
+  if (SYNC === 'secret') return ['bad', 'Secret word needed'];
+  if (SYNC === 'busy') return ['warn', 'Saving…'];
+  if (SYNC === 'ok') return ['ok', '✓ Saved'];
+  return navigator.onLine === false ? ['warn', 'Offline · saves later'] : ['warn', 'Not saved · retrying'];
+}
+function paintPill() { const p = $('#pill'); if (!p) return; const [c, t] = pillState(); p.className = 'pill ' + c; p.textContent = t; }
 function syncInfo() {
   if (!DB.cfg.token) return { cls: 'bad', text: 'Not connected', sub: 'Type your secret word once. After that LevelUp saves everything to your Google Sheet by itself.' };
   if (SYNC === 'secret') return { cls: 'bad', text: 'Secret word not accepted', sub: 'Type the same secret word that is in your Google Sheet script.' };
-  if (SYNC === 'busy') return { cls: 'warn', text: 'Saving…', sub: '' };
+  if (SYNC === 'busy') return { cls: 'warn', text: 'Saving…', sub: 'Sending your latest taps to the Sheet.' };
   if (SYNC === 'ok') return { cls: 'ok', text: '✓ Saved automatically', sub: 'Last saved at ' + clock(DB.lastSync) + '. Every tap goes to your Google Sheet by itself.' };
-  return { cls: 'warn', text: 'Waiting for internet', sub: 'Your taps are safe on this phone. They are sent to the Sheet as soon as you are online.' + (DB.syncErr ? ' (' + esc(DB.syncErr) + ')' : '') };
+  const off = navigator.onLine === false;
+  return { cls: 'warn', text: off ? 'No internet' : 'Not saved yet', sub: off ? 'Your taps are safe on this phone. They are saved to the Sheet when you are back online.' : friendly(DB.syncErr || '') + ' Your taps are safe on this phone and LevelUp tries again every 2 minutes.', detail: DB.syncErr, retry: true };
 }
 function vSet(S, T) {
   const si = syncInfo(), form = `<label>Secret word</label><input id="tok" autocomplete="off" autocapitalize="off" value="${esc(DB.cfg.token)}"><button class="btn" data-act="saveSecret">Save</button>`;
   let h = `<h1>Settings</h1>`;
-  h += card('', `<h2>Google Sheet</h2><div class="stat ${si.cls}">${si.text}</div><p class="sub">${si.sub}</p>` + (!DB.cfg.token || SYNC === 'secret' ? form : `<details><summary class="sub">Change secret word</summary>${form}</details>`));
+  h += card('', `<h2>Google Sheet</h2><div class="stat ${si.cls}">${si.text}</div><p class="sub">${si.sub}</p>${si.detail ? `<p class="sub small">Details: ${esc(si.detail)}</p>` : ''}${si.retry ? '<button class="btn ghost" data-act="retry">Try again now</button>' : ''}` + (!DB.cfg.token || SYNC === 'secret' ? form : `<details><summary class="sub">Change secret word</summary>${form}</details>`));
+  h += card('', `<h2>Your 75 days</h2><p><b>Day 1: ${nice(S.start)}</b></p><p class="sub">Finish line: ${nice(addDays(S.start, 74))}</p><button class="btn ghost" data-act="changeStart">Change Day 1</button>`);
   const on = NPERM === 'granted';
   h += card('', `<h2>Reminders</h2><div class="stat ${on ? 'ok' : 'warn'}">${on ? '✓ Notifications are on' : NPERM === 'denied' ? 'Notifications are blocked' : 'Notifications are off'}</div>
-    <div class="row2"><div><label>Morning</label><input type="time" id="r1" value="${DB.cfg.r1}"></div><div><label>Evening</label><input type="time" id="r2" value="${DB.cfg.r2}"></div></div>
+    <div class="row2"><div><label>Morning</label><input type="time" id="r1" value="${DB.cfg.r1}"><div class="sub small" id="r1t">${t12(DB.cfg.r1)}</div></div><div><label>Evening</label><input type="time" id="r2" value="${DB.cfg.r2}"><div class="sub small" id="r2t">${t12(DB.cfg.r2)}</div></div></div>
     ${on ? '' : `<button class="btn" data-act="perm">Allow notifications</button>`}<button class="btn ghost" data-act="test">Send me a test</button>
     ${NPERM === 'denied' ? '<p class="sub small">Blocked: open phone Settings → Apps → LevelUp → Notifications and switch them on.</p>' : ''}
     <p class="sub small">${esc(DB.notifStatus || '')}</p><p class="sub small">If reminders do not appear: phone Settings → Apps → LevelUp → Battery → Unrestricted.</p>`);
@@ -434,12 +453,14 @@ function render() {
     return;
   }
   nav.style.display = '';
+  const y = window.scrollY, same = LASTTAB === TAB; LASTTAB = TAB;
   app.innerHTML = ({ today: vToday, plan: vPlan, remind: vRemind, prog: vProg, set: vSet })[TAB](S, T);
+  if (same) window.scrollTo(0, y);
   nav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB));
   const n = alerts(S, T).filter(a => a.kind !== 'today').length, bd = $('#b-remind'); if (bd) bd.textContent = n || '';
   schedSoon();
 }
-function safeRender() { const a = document.activeElement; if (a && /INPUT|TEXTAREA/.test(a.tagName) && TAB === 'set') return; render(); }
+function safeRender() { const a = document.activeElement; if (a && /INPUT|TEXTAREA/.test(a.tagName)) return; render(); }
 
 // ---------- actions ----------
 document.addEventListener('click', ev => {
@@ -450,8 +471,8 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('change', ev => {
   const t = ev.target;
-  if (t.id === 'sd') { const el = $('#sdbs'); if (el) el.textContent = bsTxt(t.value); }
-  else if (t.id === 'r1' || t.id === 'r2') { if (t.value) { DB.cfg[t.id] = t.value; save(); schedSoon(); toast('Reminder time saved'); } }
+  if (t.id === 'sd' || t.id === 'nd') { const el = $('#' + t.id + 'bs'); if (el) el.textContent = bsTxt(t.value); }
+  else if (t.id === 'r1' || t.id === 'r2') { if (t.value) { DB.cfg[t.id] = t.value; save(); schedSoon(); const el = $('#' + t.id + 't'); if (el) el.textContent = t12(t.value); toast('Reminder time saved'); } }
 });
 let RS = null;
 async function act(a, d) {
@@ -460,6 +481,9 @@ async function act(a, d) {
   if (a === 'no' || a === 'close') return closeSheet(false);
   if (a === 'toastundo') { const u = _undo; _undo = null; $('#toast').className = ''; if (u) u(); return; }
   if (a === 'start') return addEvent({ type: 'start', date: $('#sd').value || T });
+  if (a === 'retry') { toast('Trying now…'); const ok = await sync(); return toast(ok ? '✓ Saved' : 'Still not saved. Will keep trying.'); }
+  if (a === 'changeStart') return showSheet(`<h2>Change Day 1</h2><p class="sub">Your finished tasks stay. The whole schedule moves to the new date.</p><label>New Day 1</label><input type="date" id="nd" value="${S.start}"><div class="sub" id="ndbs">${bsTxt(S.start)}</div><button class="btn" data-act="saveStart">Save new Day 1</button><button class="btn ghost" data-act="close">Cancel</button>`);
+  if (a === 'saveStart') { const v = $('#nd') && $('#nd').value; if (!v) return toast('Pick a date first'); hideSheet(); if (v !== S.start) { addEvent({ type: 'start', date: v, override: true }); toast('Day 1 changed ✓'); } return; }
   if (a === 'skip') { DB.cfg.offline = true; save(); return render(); }
   if (a === 'connect' || a === 'saveSecret') {
     const v = ($('#tok').value || '').trim(); if (!v) { toast('Type your secret word first'); return; }
@@ -473,7 +497,7 @@ async function act(a, d) {
     const n = c === 'edu' ? eduTask(S, T).d : fitTask(S, c, T).k;
     if ((c === 'edu' ? S.edu : S.cyc[c].set).has(n)) return;
     addEvent({ type: 'done', cat: c, n, date: T }); buzz();
-    return toast('Saved ✓', () => addEvent({ type: 'undo', cat: c, n, date: T }));
+    return toast('Done ✓', () => addEvent({ type: 'undo', cat: c, n, date: T }));
   }
   if (a === 'undo') {
     if (await ask('Undo this?', `${c === 'edu' ? 'Study · Day ' + d.n : NAME[c]} will go back to “not done”.`, 'Yes, undo')) addEvent({ type: 'undo', cat: c, n: Number(d.n), date: T });
@@ -515,7 +539,9 @@ async function act(a, d) {
 
 // ---------- automatic Google Sheet sync ----------
 let syncing = false, syncStart = 0, syncT = null;
-function syncSoon() { clearTimeout(syncT); syncT = setTimeout(() => sync(), 500); }
+function setSync(v) { SYNC = v; paintPill(); }
+const unsent = () => DB.events.some(e => !DB.sent[e.id]);
+function syncSoon() { clearTimeout(syncT); if (DB.cfg.token && unsent()) setSync('busy'); syncT = setTimeout(() => sync(), 500); }
 async function httpPost(url, body) {
   const hdr = { 'Content-Type': 'text/plain;charset=utf-8' };
   const parseJ = x => { if (x && typeof x === 'object') return x; try { return JSON.parse(x); } catch (e) { throw new Error('bad reply: ' + String(x).replace(/\s+/g, ' ').slice(0, 70)); } };
@@ -528,9 +554,10 @@ async function httpPost(url, body) {
   throw new Error(err1 && err1.name === 'AbortError' ? 'timed out' : (err1 && err1.message) || 'network error');
 }
 async function sync() {
-  if (!DB.cfg.token) { SYNC = 'none'; return false; }
+  if (!DB.cfg.token) { setSync('none'); return false; }
   if (syncing && Date.now() - syncStart < 30000) return false;
   syncing = true; syncStart = Date.now(); let ok = false;
+  if (unsent() || SYNC !== 'ok') setSync('busy');
   try {
     const S = reduce(), T = today(), events = DB.events.filter(e => !DB.sent[e.id]);
     const snap = S.start ? { ts: new Date().toISOString(), alerts: alerts(S, T).map(a => a.title + ': ' + a.text) } : null;
@@ -541,7 +568,7 @@ async function sync() {
     (j.events || []).forEach(e => { if (e && e.id) { if (!have.has(e.id)) { DB.events.push(e); have.add(e.id); } DB.sent[e.id] = 1; } });
     DB.cursor = j.cursor; DB.lastSync = Date.now(); DB.syncErr = ''; SYNC = 'ok'; ok = true;
   } catch (err) { const m = String(err.message || err); DB.syncErr = m; SYNC = /secret/i.test(m) ? 'secret' : 'offline'; }
-  finally { syncing = false; BOOTING = false; save(); safeRender(); }
+  finally { syncing = false; BOOTING = false; save(); paintPill(); safeRender(); }
   return ok;
 }
 window.addEventListener('online', () => sync());
@@ -592,7 +619,10 @@ function tick() {   // browser only
 }
 setInterval(tick, 30000);
 
+let LASTDAY = today();
+setInterval(() => { const T = today(); if (T !== LASTDAY) { LASTDAY = T; render(); } }, 30000);
+
 // ---------- boot ----------
-buildShell();
+buildShell(); paintPill();
 if ('serviceWorker' in navigator && !window.Capacitor) navigator.serviceWorker.register('sw.js').catch(() => { });
 refreshPerm(); render(); sync(); tick(); scheduleNative();
