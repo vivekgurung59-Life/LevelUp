@@ -8,6 +8,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Keep the same signing key for every build
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: levelup-debug-keystore-v1
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - uses: actions/setup-java@v4
@@ -21,6 +26,12 @@ jobs:
       - run: npx cap sync android
       - name: Install LevelUp app icon
         run: cp -r res/. android/app/src/main/res/
+      - name: Dark launch screen
+        run: |
+          f=android/app/src/main/res/values/styles.xml
+          if grep -q 'Theme.SplashScreen' $f && ! grep -q windowSplashScreenBackground $f; then
+            sed -i '/name="AppTheme.NoActionBarLaunch"/a\        <item name="windowSplashScreenBackground">#0b1220</item>' $f
+          fi
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
