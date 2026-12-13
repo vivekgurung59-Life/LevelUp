@@ -146,29 +146,49 @@ const EDU = []; UN.forEach(([unit, book, items]) => items.forEach(s => { const [
 const EDU_N = EDU.length; // 75
 
 // ---------- storage / events ----------
+const SHEET_URL = 'https://script.google.com/macros/s/AKfycbzyhpp_C3zCNm2-aXTeJE2FSS7agD4QInkeFcUu0CFp3vQObUffCMdl_AFzn1nbWWc/exec';
+const FULLD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function load() { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; } }
 let DB = load();
-DB.events = DB.events || []; DB.cfg = Object.assign({ url: '', token: '', r1: '09:00', r2: '19:00' }, DB.cfg || {}); DB.cursor = DB.cursor || 0; DB.sent = DB.sent || {}; DB.shown = DB.shown || {}; DB.dev = DB.dev || uid();
-const save = () => localStorage.setItem(LS, JSON.stringify(DB));
-function addEvent(e) { e.id = uid(); e.ts = Date.now(); DB.events.push(e); save(); render(); sync(); }
+DB.events = DB.events || [];
+DB.cfg = Object.assign({ token: '', r1: '09:00', r2: '19:00', offline: false }, DB.cfg || {});
+delete DB.cfg.url;
+DB.cursor = DB.cursor || 0; DB.sent = DB.sent || {}; DB.shown = DB.shown || {}; DB.dev = DB.dev || uid();
+const save = () => { try { localStorage.setItem(LS, JSON.stringify(DB)); } catch (e) { } };
+let SYNC = DB.cfg.token ? 'busy' : 'none', BOOTING = !!DB.cfg.token && !DB.events.length, NPERM = 'unknown', TAB = 'today';
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+const t12 = hm => { const [h, m] = hm.split(':').map(Number); return (h % 12 || 12) + ':' + pad(m) + ' ' + (h < 12 ? 'AM' : 'PM'); };
+const clock = ts => ts ? new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
+const refTxt = r => r === 'all' ? 'All chapters' : r.startsWith('pp') ? 'Pages ' + r.slice(2) : r.startsWith('§') ? 'Section ' + r.slice(1) : r;
+const bookTxt = b => b === 'All units' ? '' : b.replace(/^Book Ch(\d+).*/, 'Chapter $1');
+const where = x => [bookTxt(x.book), refTxt(x.ref)].filter(Boolean).join(' · ');
+
+function addEvent(e) { e.id = uid(); e.ts = Date.now(); DB.events.push(e); save(); render(); syncSoon(); }
 
 function reduce() {
   const evs = [...DB.events].sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
-  const S = { start: null, exam: null, edu: new Set(), over: {}, cyc: {} };
+  const S = { start: null, edu: new Set(), over: {}, cyc: {}, log: [] };
+  const setOf = c => c === 'edu' ? S.edu : (S.cyc[c] ? S.cyc[c].set : null);
   for (const e of evs) {
     if (e.type === 'start') { if (!S.start) { S.start = e.date; FIT.forEach(c => S.cyc[c] = { from: e.date, off: 0, set: new Set() }); } }
-    else if (e.type === 'exam') S.exam = e.date || null;
-    else if (e.type === 'done') { if (e.cat === 'edu') S.edu.add(e.n); else if (S.cyc[e.cat]) S.cyc[e.cat].set.add(e.n); delete S.over[e.cat]; }
-    else if (e.type === 'undo') { if (e.cat === 'edu') S.edu.delete(e.n); else if (S.cyc[e.cat]) S.cyc[e.cat].set.delete(e.n); }
+    else if (e.type === 'done') {
+      const st = setOf(e.cat); if (!st) continue;
+      if (!st.has(e.n)) { st.add(e.n); S.log.push({ cat: e.cat, n: e.n, date: e.date, ts: e.ts }); }
+      delete S.over[e.cat];
+    }
+    else if (e.type === 'undo') {
+      const st = setOf(e.cat); if (!st) continue;
+      st.delete(e.n);
+      for (let i = S.log.length - 1; i >= 0; i--) if (S.log[i].cat === e.cat && S.log[i].n === e.n && !S.log[i].old) { S.log.splice(i, 1); break; }
+    }
     else if (e.type === 'resched') { if (e.date) S.over[e.cat] = { date: e.date, period: e.period }; else delete S.over[e.cat]; }
-    else if (e.type === 'reset' && S.cyc[e.cat]) { S.cyc[e.cat] = { from: e.date, off: LEVEL_OFF[e.level] || 0, set: new Set() }; delete S.over[e.cat]; }
+    else if (e.type === 'reset' && S.cyc[e.cat]) { S.cyc[e.cat] = { from: e.date, off: LEVEL_OFF[e.level] || 0, set: new Set() }; delete S.over[e.cat]; S.log.forEach(x => { if (x.cat === e.cat) x.old = true; }); }
   }
   return S;
 }
-function doneToday(S, cat, T) {
-  const L = DB.events.filter(e => e.type === 'done' && e.cat === cat && e.date === T && (cat === 'edu' ? S.edu.has(e.n) : S.cyc[cat] && S.cyc[cat].set.has(e.n)));
-  return L.length ? L[L.length - 1] : null;
-}
+function doneToday(S, cat, T) { return [...S.log].reverse().find(x => x.cat === cat && x.date === T && !x.old) || null; }
 
 // ---------- scheduling ----------
 function nthSlot(c, from, n, skip) {
@@ -181,258 +201,396 @@ function fitTask(S, c, T) {
   const need = c === 'walk' ? Infinity : LAD[c] - cy.off;
   const achieved = c !== 'walk' && done >= need;
   const step = achieved ? LAD[c] - 1 : k + cy.off;
-  const planned = nthSlot(c, cy.from, k);
   const occ = new Set(Object.keys(S.over).filter(x => x !== c && S.over[x].date >= T).map(x => S.over[x].date));
   const ov = S.over[c];
   const due = ov && ov.date >= T ? ov.date : nthSlot(c, dt ? addDays(T, 1) : T, 0, occ);
-  let behind = 0; if (!achieved) while (behind < 60 && nthSlot(c, cy.from, k + behind) < T) behind++;
+  let behind = 0;
+  if (!achieved && c !== 'walk') while (behind < 60 && nthSlot(c, cy.from, k + behind) < T) behind++;
   const deadline = c === 'walk' ? null : addDays(cy.from, 74);
   let finish = null, late = 0;
-  if (!achieved && c !== 'walk') { const R = need - done; finish = nthSlot(c, due, Math.max(0, R - 1)); late = Math.max(0, diff(finish, deadline)); }
-  return { c, k, step, done, need, achieved, planned, due, ov, behind, deadline, finish, late, today: due === T, dt, d: detail(c, step) };
+  if (!achieved && c !== 'walk') { finish = nthSlot(c, due, Math.max(0, need - done - 1)); late = Math.max(0, diff(finish, deadline)); }
+  return { c, k, step, done, need, achieved, due, ov, behind, deadline, finish, late, today: due === T && !dt, dt, d: detail(c, step) };
 }
 function eduTask(S, T) {
   const done = S.edu.size, d = first(S.edu, 1);
   if (d > EDU_N) return { complete: true, done };
   const planned = addDays(S.start, d - 1), ov = S.over.edu, dt = doneToday(S, 'edu', T);
-  const future = ov && ov.date > T, avail = !future && planned <= T;
+  const future = !!(ov && ov.date > T), avail = !future && planned <= T;
   const deadline = addDays(S.start, EDU_N - 1);
-  const startAt = future ? ov.date : (planned <= T ? (dt ? addDays(T, 1) : T) : planned);
+  const startAt = future ? ov.date : (planned <= T ? T : planned);
   const finish = addDays(startAt, EDU_N - done - 1);
   return { d, item: EDU[d - 1], planned, ov, avail, future, dt, done, deadline, finish, late: Math.max(0, diff(finish, deadline)), behind: Math.max(0, diff(T, planned)) };
 }
+// Everything the Reminders tab and the notifications are built from.
 function alerts(S, T) {
   const A = [], E = eduTask(S, T);
-  if (E.complete) A.push({ lvl: 'ok', text: 'Education 100% complete 🎉' });
-  else {
-    if (E.behind > 0) A.push({ lvl: 'bad', text: `Study is ${E.behind} day(s) behind (Day ${E.d} pending). Finish moves from ${nice(E.deadline)} to ${nice(E.finish)} (+${E.late} days): dangerous for the exam.` });
-    else if (E.avail && !E.dt) A.push({ lvl: 'info', text: `Today’s study: Day ${E.d} – ${E.item.title}` });
-    if (E.ov && E.ov.date > T) A.push({ lvl: 'warn', text: `Study rescheduled to ${nice(E.ov.date)} (${E.ov.period}). Projected finish ${nice(E.finish)} (+${E.late} days).` });
-    if (S.exam && diff(E.finish, S.exam) > 0) A.push({ lvl: 'bad', text: `At this pace you finish ${diff(E.finish, S.exam)} day(s) AFTER your exam (${nice(S.exam)}).` });
+  if (!E.complete) {
+    const lt = E.late ? ` (${plural(E.late, 'day')} late)` : '';
+    if (E.future) A.push({ kind: 'moved', lvl: 'warn', cat: 'edu', title: `Study moved to ${nice(E.ov.date)}`, text: `${cap(E.ov.period)}. New finish date: ${nice(E.finish)}${lt}.` });
+    else if (E.behind > 0) A.push({ kind: 'missed', lvl: 'bad', cat: 'edu', title: `Study: ${plural(E.behind, 'day')} behind`, text: `Day ${E.d} is waiting. Finish date moves from ${nice(E.deadline)} to ${nice(E.finish)}${lt}.`, short: `Study is ${plural(E.behind, 'day')} behind` });
+    else if (E.avail) A.push({ kind: 'today', lvl: 'info', cat: 'edu', title: 'Study today', text: `Day ${E.d}: ${E.item.title}`, short: `Study Day ${E.d}` });
   }
   FIT.forEach(c => {
     const t = fitTask(S, c, T);
-    if (t.achieved) return;
-    if (t.behind > 0) A.push({ lvl: 'bad', text: `${NAME[c]}: ${t.behind} session(s) missed. Next slot ${nice(t.due)}.` + (t.late ? ` Target now ${t.late} day(s) after the deadline.` : '') });
-    else if (t.today && !t.dt) A.push({ lvl: 'info', text: `Today’s workout: ${NAME[c]} – ${t.d.title}` });
-    if (t.ov && t.ov.date >= T) A.push({ lvl: 'warn', text: `${NAME[c]} rescheduled to ${nice(t.ov.date)} (${t.ov.period}).` });
+    if (t.ov && t.ov.date > T) A.push({ kind: 'moved', lvl: 'warn', cat: c, title: `${NAME[c]} moved to ${nice(t.ov.date)}`, text: cap(t.ov.period) + '.' });
+    else if (!t.achieved && t.behind > 0) A.push({ kind: 'missed', lvl: 'bad', cat: c, title: `${NAME[c]}: ${plural(t.behind, 'session')} missed`, text: (t.today ? 'Due again today.' : 'Next: ' + nice(t.due) + '.') + (t.late ? ` Target is now ${plural(t.late, 'day')} after the deadline.` : ''), short: `${NAME[c]} missed` });
+    else if (t.today) A.push({ kind: 'today', lvl: 'info', cat: c, title: `${NAME[c]} today`, text: t.d.title + (t.ov && t.ov.date === T ? ' (this evening)' : ''), short: `${NAME[c]} today` });
   });
   return A;
 }
 
-// ---------- views ----------
-let TAB = 'today';
+// ---------- look & feel ----------
+const CSS = `
+:root{--bg:#0b1220;--card:#141e33;--tx:#f1f5f9;--mu:#9fb0c8;--blue:#60a5fa;--green:#34d399;--red:#fb7185;--amber:#fbbf24;--line:#263450}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:18px/1.5 system-ui,-apple-system,Roboto,sans-serif}
+body{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+#app{max-width:560px;margin:0 auto;padding:22px 16px 8px}
+h1{font-size:32px;line-height:1.15;margin:4px 0 6px;font-weight:800}
+h2{font-size:24px;line-height:1.25;margin:8px 0 4px;font-weight:700}
+h3.gh{font-size:15px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu);margin:22px 4px 10px}
+p{margin:8px 0}.sub{color:var(--mu);font-size:16px}.small{font-size:14px}
+.card{background:var(--card);border-radius:24px;padding:22px;margin:0 0 16px}
+.card.bad{box-shadow:inset 0 0 0 2px var(--red)}
+.hero{padding:2px 4px 18px}.hero .sub{margin-bottom:12px}
+.top{display:flex;justify-content:space-between;align-items:center}
+.pill{font-size:13px;font-weight:700;padding:5px 11px;border-radius:99px;background:#1c2a47;color:var(--mu)}
+.pill.ok{color:var(--green)}.pill.bad{color:var(--red)}.pill.warn{color:var(--amber)}
+.chip{display:inline-block;font-size:13px;font-weight:800;letter-spacing:.09em;padding:5px 12px;border-radius:99px;margin-bottom:6px}
+.chip.blue{background:#16336b;color:#9cc7ff}.chip.green{background:#0d4a3b;color:#6ee7b7}.chip.amber{background:#4a3507;color:#fcd34d}
+.btns{display:flex;gap:12px}.btns .btn:first-child{flex:2}.btns .btn:last-child{flex:1.2}
+.btn{display:block;width:100%;min-height:58px;padding:0 16px;border:0;border-radius:18px;font:700 19px system-ui,Roboto,sans-serif;background:var(--blue);color:#06223f;margin-top:16px}
+.btn.green{background:var(--green);color:#04281d}.btn.ghost{background:transparent;border:2px solid var(--line);color:var(--tx);font-weight:600}
+.btn.danger{background:var(--red);color:#4c0519}.btn:active{transform:scale(.97)}
+.sm{min-height:44px;padding:0 16px;border-radius:14px;border:2px solid var(--line);background:transparent;color:var(--tx);font:600 16px system-ui,Roboto,sans-serif}
+.bar{height:12px;background:#0a1020;border-radius:8px;overflow:hidden;margin:10px 0}.bar i{display:block;height:100%;background:var(--green);border-radius:8px}.bar i.b{background:var(--blue)}
+.big{font-size:46px;font-weight:800;line-height:1.1}.big .of{font-size:18px;font-weight:600;color:var(--mu)}
+.line{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--line)}.line:last-child{border:0}
+.day{padding:12px 0;border-bottom:1px solid var(--line)}.day:last-child{border:0}.day.dn{opacity:.55}
+.note{background:var(--card);border-radius:20px;padding:16px 18px;margin:0 0 12px;border-left:7px solid var(--blue)}
+.note.bad{border-color:var(--red)}.note.warn{border-color:var(--amber)}.note b{font-size:18px}.note .sub{margin-top:2px}
+.alert{border-radius:14px;padding:12px 14px;margin:12px 0 0;font-size:16px;background:#3b1220;color:#fecdd3}
+.alert.w{background:#3a2a06;color:#fde68a}
+.stat{font-size:22px;font-weight:700;margin:6px 0}.stat.ok{color:var(--green)}.stat.bad{color:var(--red)}.stat.warn{color:var(--amber)}
+details summary{cursor:pointer;padding:10px 0;font-size:17px;font-weight:600;list-style:none}
+details summary::-webkit-details-marker{display:none}details summary::after{content:' ▾';color:var(--mu)}details[open] summary::after{content:' ▴'}
+details ul{margin:4px 0 8px;padding-left:22px}details li{padding:3px 0}
+label{display:block;font-size:15px;color:var(--mu);margin:14px 0 6px}
+input{width:100%;padding:14px;border-radius:14px;border:2px solid var(--line);background:#0b1426;color:var(--tx);font:18px system-ui,Roboto,sans-serif}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#0a101d;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+#nav button{flex:1;height:66px;background:none;border:0;color:var(--mu);font:600 15px system-ui,Roboto,sans-serif;position:relative}
+#nav button.on{color:var(--blue);box-shadow:inset 0 3px 0 var(--blue)}
+.badge{position:absolute;top:8px;right:50%;margin-right:-34px;min-width:20px;height:20px;border-radius:10px;background:var(--red);color:#fff;font-size:12px;line-height:20px;padding:0 5px}.badge:empty{display:none}
+.back{display:none;position:fixed;inset:0;background:#000b;align-items:flex-end;justify-content:center;z-index:20}
+.sheet{width:100%;max-width:560px;background:var(--card);border-radius:28px 28px 0 0;padding:24px 20px calc(24px + env(safe-area-inset-bottom))}
+#toast{position:fixed;left:16px;right:16px;bottom:96px;max-width:528px;margin:0 auto;background:#e2e8f0;color:#0b1220;border-radius:18px;padding:14px 18px;display:none;justify-content:space-between;align-items:center;font-weight:700;z-index:30}
+#toast.show{display:flex}#toast button{background:none;border:0;color:#1d4ed8;font:800 17px system-ui,Roboto,sans-serif;padding:6px 4px}
+.center{text-align:center;padding-top:12vh}
+`;
+const TABS = [['today', 'Today'], ['plan', 'Plan'], ['remind', 'Reminders'], ['prog', 'Progress'], ['set', 'Settings']];
+function buildShell() {
+  document.querySelectorAll('style').forEach(s => s.remove());
+  const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = '#0b1220';
+  const md = $('#modal'); if (md) md.remove();
+  $('#nav').innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}">${l}<span class="badge" id="b-${k}"></span></button>`).join('');
+  const sh = document.createElement('div'); sh.id = 'sheet'; sh.className = 'back'; document.body.appendChild(sh);
+  const tt = document.createElement('div'); tt.id = 'toast'; document.body.appendChild(tt);
+}
 const card = (cls, h) => `<section class="card ${cls || ''}">${h}</section>`;
 const bar = (p, cls) => `<div class="bar"><i class="${cls || ''}" style="width:${Math.max(0, Math.min(100, p))}%"></i></div>`;
 
-function welcome() {
-  return card('', `<h1>LevelUp</h1><p class="muted">Study · Health · Habits. Your 75-day clock starts on the date you pick; Day 1 is that date.</p>
-  <label>First record / Day 1</label><input type="date" id="sd" value="${today()}"><div class="muted" id="sdbs">${bsTxt(today())}</div>
-  <button class="btn" data-act="start">Start my 75 days</button>`);
+// ---------- sheet (pop-up) and toast ----------
+let _ask = null, _undo = null, toastT = null;
+function showSheet(html) { const s = $('#sheet'); s.innerHTML = `<div class="sheet">${html}</div>`; s.style.display = 'flex'; }
+function hideSheet() { const s = $('#sheet'); s.style.display = 'none'; s.innerHTML = ''; }
+function closeSheet(v) { hideSheet(); if (_ask) { const r = _ask; _ask = null; r(!!v); } }
+function ask(title, body, ok, danger) {
+  return new Promise(res => { _ask = res; showSheet(`<h2>${esc(title)}</h2><p class="sub">${body}</p><button class="btn ${danger ? 'danger' : ''}" data-act="yes">${esc(ok || 'Yes')}</button><button class="btn ghost" data-act="no">Cancel</button>`); });
+}
+function toast(msg, undo) {
+  const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-act="toastundo">Undo</button>' : ''}`; t.className = 'show'; _undo = undo || null;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; _undo = null; }, undo ? 6000 : 2600);
+}
+const buzz = () => { try { navigator.vibrate && navigator.vibrate(25); } catch (e) { } };
+
+// ---------- views ----------
+function setupView() {
+  return card('', `<h1>LevelUp</h1><p class="sub">Connect your Google Sheet once. After that everything you tap is saved there by itself.</p>
+    <label>Your secret word (the one you put in the Google Sheet script)</label><input id="tok" autocomplete="off" autocapitalize="off" placeholder="secret word">
+    <div class="sub small" id="serr"></div>
+    <button class="btn" data-act="connect">Connect</button><button class="btn ghost" data-act="skip">Skip for now</button>`);
+}
+function welcomeView() {
+  return card('', `<h1>LevelUp</h1><p class="sub">Your 75 days start on the date you pick. Day 1 is that date.</p>
+    <label>Day 1</label><input type="date" id="sd" value="${today()}"><div class="sub" id="sdbs">${bsTxt(today())}</div>
+    <button class="btn" data-act="start">Start my 75 days</button>`);
+}
+function loadingView() { return `<div class="center"><h1>LevelUp</h1><p class="sub">Loading your data from Google Sheet…</p></div>`; }
+
+function hero(S, T) {
+  const dayN = Math.max(1, diff(T, S.start) + 1), left = diff(addDays(S.start, 74), T), b = toBS(T), d = parse(T);
+  const pill = SYNC === 'ok' ? ['ok', 'Saved'] : SYNC === 'busy' ? ['warn', 'Saving…'] : SYNC === 'secret' || SYNC === 'none' ? ['bad', 'Not connected'] : ['warn', 'Offline'];
+  return `<div class="hero"><div class="top"><span class="sub">${FULLD[dow(T)]}</span><span class="pill ${pill[0]}" data-tab="set">${pill[1]}</span></div>
+    <h1>${b ? b.d + ' ' + BSM[b.m] + ' ' + b.y : nice(T)}</h1>
+    <div class="sub">${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()} · Day ${Math.min(dayN, 75)} of 75${left > 0 ? ' · ' + plural(left, 'day') + ' left' : ''}</div>${bar(dayN / 75 * 100, 'b')}</div>`;
 }
 function vToday(S, T) {
-  const dayN = diff(T, S.start) + 1, left = diff(addDays(S.start, 74), T);
-  let h = card('hero', `<div class="row"><div><h1>Day ${Math.max(1, dayN)} <span class="muted">of 75</span></h1><div class="muted">${nice(T)} · ${left >= 0 ? left + ' days to deadline' : 'deadline passed'}</div></div></div>`);
-  const E = eduTask(S, T);
-  if (E.complete) h += card('ok', `<h2>🎉 Education 100%</h2><p>Course finished. Next: upgrade with skills & self-help books (see Settings).</p>`);
-  else {
+  const E = eduTask(S, T), tasks = FIT.map(c => fitTask(S, c, T));
+  let h = hero(S, T), shown = 0;
+  if (SYNC === 'secret' || (SYNC === 'none' && !DB.cfg.offline)) h += `<div class="note bad" data-tab="set"><b>Not saving to Google Sheet</b><div class="sub">Tap here and type your secret word.</div></div>`;
+  if (E.complete) {
+    h += card('', `<div class="chip blue">STUDY</div><h2>Education 100% complete 🎉</h2><p class="sub">You finished the whole course. Well done! Next step: add skills and self-help books.</p>`); shown++;
+  } else if (E.future) {
+    h += card('', `<div class="chip blue">STUDY</div><h2>Moved to ${nice(E.ov.date)}</h2><p class="sub">${cap(E.ov.period)}. New finish date: ${nice(E.finish)}${E.late ? ' (' + plural(E.late, 'day') + ' late)' : ''}.</p><button class="btn ghost" data-act="clearres" data-c="edu">Bring it back to today</button>`); shown++;
+  } else if (E.avail) {
     const it = E.item;
-    let st;
-    if (E.dt) st = `<div class="ok">✔ Done today</div><button class="btn ghost" data-act="undo" data-c="edu">Undo</button>`;
-    else if (E.avail) st = `<button class="btn" data-act="done" data-c="edu">✔ Mark Day ${E.d} done</button><button class="btn ghost" data-act="resched" data-c="edu">Reschedule</button>`;
-    else st = `<div class="muted">🔒 Unlocks ${nice(E.future ? E.ov.date : E.planned)}${E.future ? ' (' + E.ov.period + ')' : ''}</div>${E.future ? '<button class="btn ghost" data-act="clearres" data-c="edu">Cancel reschedule</button>' : ''}`;
-    h += card(E.behind > 0 ? 'bad' : '', `<div class="tag">📚 STUDY · Day ${E.d}/75 · ${esc(it.unit)}</div><h2>${esc(it.title)}</h2>
-      <div class="muted">${esc(it.book)} · ${esc(it.ref)}</div><p>${esc(it.what)}</p>
-      <ol class="steps">${it.test ? '<li>0:00–0:10 Rest & read the formula sheet</li><li>0:10–1:10 Closed-book test (5 short + 3 long)</li><li>1:10–1:50 Mark yourself; redo every mistake</li><li>1:50–2:00 Write 3 lessons learned</li>'
-      : '<li>0:00–0:10 Skim topic list; write formulas on one page</li><li>0:10–1:00 Read the pages; rewrite each solved example once</li><li>1:00–1:50 Solve exercise problems (10+, easy → hard)</li><li>1:50–2:00 Close the book; 3 random problems; note mistakes</li>'}</ol>
-      ${E.behind > 0 ? `<div class="warn">⚠ ${E.behind} day(s) behind. Finish ${nice(E.deadline)} → ${nice(E.finish)} (+${E.late} days). Catch-up mode: the next task unlocks immediately.</div>` : ''}${st}`);
+    h += card(E.behind > 0 ? 'bad' : '', `<div class="chip blue">STUDY · DAY ${E.d} OF 75</div>
+      <h2>${esc(it.title)}</h2><div class="sub">${esc(it.unit)}</div>
+      <p><b>${esc(where(it))}</b></p><p class="sub">${esc(it.what)}</p><p class="sub">About 2 hours${it.test ? ' · closed-book test' : ''}</p>
+      ${E.behind > 0 ? `<div class="alert">${plural(E.behind, 'day')} behind. Finish date moves from ${nice(E.deadline)} to ${nice(E.finish)}${E.late ? ' (' + plural(E.late, 'day') + ' late)' : ''}.</div>` : ''}
+      <div class="btns"><button class="btn" data-act="done" data-c="edu">Done</button><button class="btn ghost" data-act="resched" data-c="edu">Reschedule</button></div>`); shown++;
   }
-  // fitness: whichever category is due today
-  const due = FIT.map(c => fitTask(S, c, T)).filter(t => t.today || (t.dt && t.dt.date === T));
-  if (!due.length) h += card('', `<div class="tag">❤️ HEALTH</div><h2>Free day</h2><p class="muted">No workout is scheduled today.</p>`);
-  due.forEach(t => {
-    const c = t.c;
-    const doneBox = t.dt && t.dt.date === T;
-    let st;
-    if (doneBox) st = `<div class="ok">✔ Done today</div><button class="btn ghost" data-act="undo" data-c="${c}">Undo</button>`;
-    else st = `<button class="btn" data-act="done" data-c="${c}">✔ Mark done</button><button class="btn ghost" data-act="resched" data-c="${c}">Reschedule</button>`;
-    const dd = doneBox ? fitTaskPrev(S, c, t.dt.n) : t.d;
-    h += card(t.behind > 0 ? 'bad' : '', `<div class="tag">${ICON[c]} ${NAME[c].toUpperCase()}${c === 'walk' && dow(T) === 6 ? ' · Saturday must' : ''}${t.achieved ? ' · target achieved' : ''}</div>
-      <h2>${esc(dd.title)}</h2><p class="muted">${esc(dd.tip)}</p><ul>${dd.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
-      ${t.achieved ? '<div class="ok">🎯 Target reached. This is now maintenance of the final target.</div>' : ''}
-      ${t.behind > 0 ? `<div class="warn">⚠ ${t.behind} session(s) behind plan.${t.late ? ' Target now ' + t.late + ' day(s) after the deadline.' : ''}</div>` : ''}${st}`);
+  tasks.filter(t => t.today).forEach(t => {
+    const c = t.c; shown++;
+    h += card(t.behind > 0 && !t.achieved ? 'bad' : '', `<div class="chip green">WORKOUT${c === 'walk' && dow(T) === 6 ? ' · SATURDAY MUST' : ''}</div>
+      <h2>${NAME[c]}</h2><p><b>${esc(t.d.title)}</b>${t.ov && t.ov.date === T ? ' <span class="sub">· this evening</span>' : ''}</p>
+      <details><summary>See what to do</summary><ul>${t.d.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul><div class="sub small">${esc(t.d.tip)}</div></details>
+      ${t.achieved ? '<div class="alert w">Target reached 🎯 This keeps you at the final level.</div>' : ''}
+      ${t.behind > 0 && !t.achieved ? `<div class="alert">${plural(t.behind, 'session')} missed.${t.late ? ' Target is now ' + plural(t.late, 'day') + ' after the deadline.' : ''}</div>` : ''}
+      <div class="btns"><button class="btn green" data-act="done" data-c="${c}">Done</button><button class="btn ghost" data-act="resched" data-c="${c}">Reschedule</button></div>`);
   });
-  // other fitness pending (not today)
-  const nxt = FIT.map(c => fitTask(S, c, T)).filter(t => !due.includes(t)).sort((a, b) => a.due < b.due ? -1 : 1);
-  h += card('', `<div class="tag">NEXT WORKOUTS</div>` + nxt.map(t => `<div class="line"><span>${ICON[t.c]} ${NAME[t.c]}</span><span class="muted">${nice(t.due)}${t.ov ? ' (' + t.ov.period + ')' : ''}</span></div>`).join(''));
+  if (!shown) h += card('', S.log.some(x => x.date === T) ? `<h2>All done for today 🎉</h2><p class="sub">Nice work. Rest, eat well, and see you next time.</p>` : `<h2>Nothing is due right now</h2><p class="sub">Check Coming up below.</p>`);
+  // coming up
+  const next = [];
+  if (!E.complete && !(E.avail && !E.future)) { const w = E.future ? E.ov.date : (E.planned > T ? E.planned : addDays(T, 1)); next.push({ w, name: 'Study', sub: `Day ${E.d} · ${E.item.title}` }); }
+  tasks.filter(t => !t.today).forEach(t => next.push({ w: t.due, name: NAME[t.c], sub: t.ov && t.ov.date >= T ? cap(t.ov.period) : '' }));
+  next.sort((a, b) => a.w < b.w ? -1 : a.w > b.w ? 1 : 0);
+  if (next.length) h += `<h3 class="gh">Coming up</h3>` + card('', next.slice(0, 4).map(x => `<div class="line"><div><b>${x.name}</b>${x.sub ? `<div class="sub small">${esc(x.sub)}</div>` : ''}</div><span class="sub">${nice(x.w)}</span></div>`).join(''));
   return h;
 }
-function fitTaskPrev(S, c, n) { const cy = S.cyc[c]; return detail(c, c === 'walk' ? n : Math.min(n + cy.off, LAD[c] - 1)); }
-
 function vPlan(S, T) {
-  let h = card('', `<h2>Weekly routine (one exercise per day)</h2>` + [0, 1, 2, 3, 4, 5, 6].map(d => { const c = FIT.find(x => WEEK[x].includes(d)); return `<div class="line"><span>${DAYN[d]}</span><span>${ICON[c]} ${NAME[c]}</span></div>`; }).join('') +
-    `<p class="muted">Study every day, 2 h. Why this order: pull-ups never follow push-ups on consecutive days, running gets its own day.</p>`);
   const E = eduTask(S, T);
-  UN.forEach(([unit, book, items], ui) => {
-    const days = EDU.filter(x => x.unit === unit);
-    const dn = days.filter(x => S.edu.has(x.d)).length;
-    h += `<details class="card"${!E.complete && E.item.unit === unit ? ' open' : ''}><summary><b>${esc(unit)}</b> <span class="muted">${esc(book)} · ${dn}/${days.length}</span></summary>` +
-      days.map(x => { const st = S.edu.has(x.d) ? '✔' : (!E.complete && E.d === x.d ? '▶' : '·'); return `<div class="line"><span>${st} D${x.d} ${esc(x.title)}</span><span class="muted">${esc(x.ref)}</span></div>`; }).join('') + `</details>`;
+  let h = `<h1>Plan</h1>`;
+  h += card('', `<h2>Your week</h2><p class="sub">One workout a day. Study every day.</p>` + [1, 2, 3, 4, 5, 6, 0].map(d => { const c = FIT.find(x => WEEK[x].includes(d)); return `<div class="line"><span>${FULLD[d]}</span><b>${NAME[c]}</b></div>`; }).join(''));
+  h += `<h3 class="gh">Study plan · 75 days</h3>`;
+  UN.forEach(([unit]) => {
+    const days = EDU.filter(x => x.unit === unit), dn = days.filter(x => S.edu.has(x.d)).length, cur = !E.complete && E.item.unit === unit;
+    h += `<details class="card"${cur ? ' open' : ''}><summary>${esc(unit)} <span class="sub">· ${dn} of ${days.length} done</span></summary>` +
+      days.map(x => `<div class="day ${S.edu.has(x.d) ? 'dn' : ''}"><b>Day ${x.d}${S.edu.has(x.d) ? ' ✓' : (!E.complete && E.d === x.d ? ' ← you are here' : '')}</b><div>${esc(x.title)}</div><div class="sub small">${esc(where(x))}</div></div>`).join('') + `</details>`;
   });
-  h += card('muted', `Skipped on purpose (not in EG 1103 SH syllabus): Book §4.1 Polynomial, §4.2 Quadratic equations, §2.6 Parabola (pp152–171), the encircles/ex-circles and the extras after §5.6. Confirm with your college if unsure.`);
+  h += `<details class="card"><summary>Left out on purpose</summary><p class="sub">Polynomial and Quadratic equations (4.1, 4.2), Parabola (pages 152–171) and the extra topics after Section 5.6 are not in your EG 1103 SH syllabus list. Check with your college if unsure.</p></details>`;
   return h;
 }
 function vRemind(S, T) {
   const A = alerts(S, T);
-  let h = card('', `<h2>Reminders</h2>` + (A.length ? A.map(a => `<div class="al ${a.lvl}">${esc(a.text)}</div>`).join('') : '<p class="muted">Nothing pending. 👍</p>'));
-  h += card('', `<h2>Reminder times</h2><div class="row2"><div><label>Morning</label><input type="time" id="r1" value="${DB.cfg.r1}"></div><div><label>Evening</label><input type="time" id="r2" value="${DB.cfg.r2}"></div></div>
-    <button class="btn ghost" data-act="saveCfg">Save times</button><button class="btn ghost" data-act="notif">Allow notifications</button>
-    <p class="muted">The phone app rings twice a day at these times, even when closed. Open the app once a day so the alert text stays current. Keep battery for this app on "Unrestricted" in Android settings.</p>`);
-  return h;
+  let h = `<h1>Reminders</h1><p class="sub">What you missed, moved or still have to do. A notification comes at ${t12(DB.cfg.r1)} and ${t12(DB.cfg.r2)} when something is pending.</p>`;
+  if (!A.length) h += card('', `<h2>All clear 👍</h2><p class="sub">Nothing missed, nothing waiting.</p>`);
+  [['missed', 'Missed'], ['moved', 'Moved'], ['today', 'Today']].forEach(([k, l]) => {
+    const L = A.filter(a => a.kind === k); if (!L.length) return;
+    h += `<h3 class="gh">${l}</h3>` + L.map(a => `<div class="note ${a.lvl}" data-tab="today"><b>${esc(a.title)}</b><div class="sub">${esc(a.text)}</div>${k === 'moved' ? `<button class="sm" style="margin-top:10px" data-act="clearres" data-c="${a.cat}">Cancel the move</button>` : ''}</div>`).join('');
+  });
+  return h + `<p class="sub small">Change the times in Settings.</p>`;
 }
 function vProg(S, T) {
   const E = eduTask(S, T);
-  let h = card('', `<h2>📚 Education</h2>${bar(S.edu.size / EDU_N * 100)}<div class="line"><span>${S.edu.size}/${EDU_N} days done</span><span class="muted">${E.complete ? 'Complete 🎉' : 'Finish ' + nice(E.finish)}</span></div>`);
-  UN.forEach(([unit]) => { const days = EDU.filter(x => x.unit === unit); const n = days.filter(x => S.edu.has(x.d)).length; h += `<div class="mini"><span>${esc(unit)}</span>${bar(n / days.length * 100, 'b')}</div>`; });
-  h = card('', h.replace(/^<section class="card ">|<\/section>$/g, ''));
-  FIT.forEach(c => {
-    const t = fitTask(S, c, T), cy = S.cyc[c];
-    h += card('', `<h2>${ICON[c]} ${NAME[c]}</h2>` + (c === 'walk' ? `<div class="line"><span>${cy.set.size} walks done</span><span class="muted">no target</span></div>`
-      : `${bar(Math.min(100, t.done / t.need * 100))}<div class="line"><span>${t.done}/${t.need} sessions</span><span class="muted">${t.achieved ? '🎯 achieved' : 'finish ~' + nice(t.finish) + (t.late ? ' (+' + t.late + 'd)' : '')}</span></div><div class="muted">Deadline ${nice(t.deadline)}</div>`));
-  });
+  let h = `<h1>Progress</h1>`;
+  h += card('', `<div class="chip blue">STUDY</div><div class="big">${S.edu.size}<span class="of"> of ${EDU_N} days</span></div>${bar(S.edu.size / EDU_N * 100, 'b')}<p class="sub">${E.complete ? 'Course complete 🎉' : 'On track to finish ' + nice(E.finish) + (E.late ? ' — ' + plural(E.late, 'day') + ' after your target' : '')}</p>`);
+  h += card('', `<div class="chip green">FITNESS</div>` + ['run', 'push', 'pull'].map(c => { const t = fitTask(S, c, T); return `<div style="padding:8px 0"><div class="line" style="border:0;padding:0"><b>${NAME[c]}</b><span class="sub">${Math.min(t.done, t.need)} of ${t.need} steps</span></div>${bar(t.done / t.need * 100)}<div class="sub small">${t.achieved ? 'Target reached 🎯' : 'Finish about ' + nice(t.finish) + (t.late ? ' (' + plural(t.late, 'day') + ' late)' : '')}</div></div>`; }).join('') +
+    `<div class="line"><b>Walking</b><span class="sub">${S.cyc.walk.set.size} walks done</span></div>`);
+  const rec = [...S.log].reverse().slice(0, 10);
+  h += `<h3 class="gh">Done so far</h3>` + card('', rec.length ? rec.map(x => `<div class="line"><div><b>${x.cat === 'edu' ? 'Study · Day ' + x.n : NAME[x.cat]}</b><div class="sub small">${nice(x.date)}</div></div>${x.date === T && !x.old ? `<button class="sm" data-act="undo" data-c="${x.cat}" data-n="${x.n}">Undo</button>` : ''}</div>`).join('') : `<p class="sub">Nothing done yet. Your finished tasks will appear here.</p>`);
   return h;
+}
+function syncInfo() {
+  if (!DB.cfg.token) return { cls: 'bad', text: 'Not connected', sub: 'Type your secret word once. After that LevelUp saves everything to your Google Sheet by itself.' };
+  if (SYNC === 'secret') return { cls: 'bad', text: 'Secret word not accepted', sub: 'Type the same secret word that is in your Google Sheet script.' };
+  if (SYNC === 'busy') return { cls: 'warn', text: 'Saving…', sub: '' };
+  if (SYNC === 'ok') return { cls: 'ok', text: '✓ Saved automatically', sub: 'Last saved at ' + clock(DB.lastSync) + '. Every tap goes to your Google Sheet by itself.' };
+  return { cls: 'warn', text: 'Waiting for internet', sub: 'Your taps are safe on this phone. They are sent to the Sheet as soon as you are online.' + (DB.syncErr ? ' (' + esc(DB.syncErr) + ')' : '') };
 }
 function vSet(S, T) {
-  const c = DB.cfg;
-  let h = card('', `<h2>Google Sheet sync</h2><p class="muted" id="syncst">${esc(DB.status || 'Not synced yet')}</p>
-    <label>Apps Script web-app URL</label><input id="url" value="${esc(c.url)}" placeholder="https://script.google.com/macros/s/…/exec">
-    <label>Secret word (same as in Code.gs)</label><input id="tok" value="${esc(c.token)}">
-    <button class="btn" data-act="saveCfg">Save & sync</button>`);
-  h += card('', `<h2>Exam date (optional)</h2><input type="date" id="ex" value="${S.exam || ''}"><div class="muted" id="exbs">${bsTxt(S.exam)}</div><button class="btn ghost" data-act="exam">Save exam date</button>`);
-  h += card('', `<h2>Reset an exercise</h2><p class="muted">After the target is reached (or after losing track) restart a cycle with a fresh 75-day window.</p>` +
-    ['run', 'push', 'pull'].map(c => `<div class="line"><span>${ICON[c]} ${NAME[c]}</span><span><button class="sm" data-act="reset" data-c="${c}" data-l="beginner">Beginner</button> <button class="sm" data-act="reset" data-c="${c}" data-l="intermediate">Intermediate</button></span></div>`).join(''));
-  h += card('', `<h2>Backup</h2><button class="btn ghost" data-act="export">Download my data (JSON)</button><p class="muted">${DB.events.length} records on this phone.</p>`);
-  return h;
+  const si = syncInfo(), form = `<label>Secret word</label><input id="tok" autocomplete="off" autocapitalize="off" value="${esc(DB.cfg.token)}"><button class="btn" data-act="saveSecret">Save</button>`;
+  let h = `<h1>Settings</h1>`;
+  h += card('', `<h2>Google Sheet</h2><div class="stat ${si.cls}">${si.text}</div><p class="sub">${si.sub}</p>` + (!DB.cfg.token || SYNC === 'secret' ? form : `<details><summary class="sub">Change secret word</summary>${form}</details>`));
+  const on = NPERM === 'granted';
+  h += card('', `<h2>Reminders</h2><div class="stat ${on ? 'ok' : 'warn'}">${on ? '✓ Notifications are on' : NPERM === 'denied' ? 'Notifications are blocked' : 'Notifications are off'}</div>
+    <div class="row2"><div><label>Morning</label><input type="time" id="r1" value="${DB.cfg.r1}"></div><div><label>Evening</label><input type="time" id="r2" value="${DB.cfg.r2}"></div></div>
+    ${on ? '' : `<button class="btn" data-act="perm">Allow notifications</button>`}<button class="btn ghost" data-act="test">Send me a test</button>
+    ${NPERM === 'denied' ? '<p class="sub small">Blocked: open phone Settings → Apps → LevelUp → Notifications and switch them on.</p>' : ''}
+    <p class="sub small">${esc(DB.notifStatus || '')}</p><p class="sub small">If reminders do not appear: phone Settings → Apps → LevelUp → Battery → Unrestricted.</p>`);
+  h += card('', `<h2>Restart an exercise</h2><p class="sub">After you reach the target, or lose track, start a new 75-day round at an easier level.</p>` +
+    ['run', 'push', 'pull'].map(c => `<div class="line"><b>${NAME[c]}</b><span style="display:flex;gap:8px"><button class="sm" data-act="reset" data-c="${c}" data-l="beginner">Beginner</button><button class="sm" data-act="reset" data-c="${c}" data-l="intermediate">Middle</button></span></div>`).join(''));
+  return h + `<p class="sub small" style="text-align:center">LevelUp</p>`;
 }
 function render() {
-  const S = reduce(), T = today(), app = $('#app');
-  if (!S.start) { app.innerHTML = welcome(); $('#nav').style.display = 'none'; return; }
-  $('#nav').style.display = '';
+  const S = reduce(), T = today(), app = $('#app'), nav = $('#nav');
+  if (!S.start) {
+    nav.style.display = 'none';
+    app.innerHTML = BOOTING ? loadingView() : (!DB.cfg.token && !DB.cfg.offline ? setupView() : welcomeView());
+    return;
+  }
+  nav.style.display = '';
   app.innerHTML = ({ today: vToday, plan: vPlan, remind: vRemind, prog: vProg, set: vSet })[TAB](S, T);
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB));
-  const nb = $('#badge'); if (nb) { const n = alerts(S, T).filter(a => a.lvl === 'bad' || a.lvl === 'warn').length; nb.textContent = n || ''; }
+  nav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB));
+  const n = alerts(S, T).filter(a => a.kind !== 'today').length, bd = $('#b-remind'); if (bd) bd.textContent = n || '';
   schedSoon();
 }
+function safeRender() { const a = document.activeElement; if (a && /INPUT|TEXTAREA/.test(a.tagName) && TAB === 'set') return; render(); }
 
 // ---------- actions ----------
-function modal(html) { const m = $('#modal'); m.innerHTML = html ? `<div class="sheet">${html}<button class="btn ghost" data-act="close">Cancel</button></div>` : ''; m.style.display = html ? 'flex' : 'none'; }
 document.addEventListener('click', ev => {
+  if (ev.target.id === 'sheet') { closeSheet(false); return; }
   const b = ev.target.closest('[data-act],[data-tab]'); if (!b) return;
-  if (b.dataset.tab) { TAB = b.dataset.tab; render(); window.scrollTo(0, 0); return; }
-  act(b.dataset.act, b.dataset);
+  if (b.dataset.act) { act(b.dataset.act, b.dataset); return; }
+  TAB = b.dataset.tab; render(); window.scrollTo(0, 0); if (TAB === 'set') refreshPerm();
 });
-function act(a, d) {
+document.addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.id === 'sd') { const el = $('#sdbs'); if (el) el.textContent = bsTxt(t.value); }
+  else if (t.id === 'r1' || t.id === 'r2') { if (t.value) { DB.cfg[t.id] = t.value; save(); schedSoon(); toast('Reminder time saved'); } }
+});
+let RS = null;
+async function act(a, d) {
   const S = reduce(), T = today(), c = d.c;
-  if (a === 'start') { addEvent({ type: 'start', date: $('#sd').value || T }); }
-  else if (a === 'close') modal('');
-  else if (a === 'done') {
-    const note = prompt('Optional note (reps done / time / how it felt):', ''); if (note === null) return;
+  if (a === 'yes') return closeSheet(true);
+  if (a === 'no' || a === 'close') return closeSheet(false);
+  if (a === 'toastundo') { const u = _undo; _undo = null; $('#toast').className = ''; if (u) u(); return; }
+  if (a === 'start') return addEvent({ type: 'start', date: $('#sd').value || T });
+  if (a === 'skip') { DB.cfg.offline = true; save(); return render(); }
+  if (a === 'connect' || a === 'saveSecret') {
+    const v = ($('#tok').value || '').trim(); if (!v) { toast('Type your secret word first'); return; }
+    DB.cfg.token = v; DB.cfg.offline = false; save(); toast('Connecting…');
+    const ok = await sync(true);
+    if (ok) toast('Connected ✓'); else if (SYNC === 'secret') { const e = $('#serr'); if (e) e.textContent = 'That secret word was not accepted. Check it and try again.'; toast('Secret word not accepted'); }
+    else toast('Could not reach Google. Check internet.');
+    return render();
+  }
+  if (a === 'done') {
     const n = c === 'edu' ? eduTask(S, T).d : fitTask(S, c, T).k;
-    addEvent({ type: 'done', cat: c, n, date: T, note });
+    if ((c === 'edu' ? S.edu : S.cyc[c].set).has(n)) return;
+    addEvent({ type: 'done', cat: c, n, date: T }); buzz();
+    return toast('Saved ✓', () => addEvent({ type: 'undo', cat: c, n, date: T }));
   }
-  else if (a === 'undo') { const e = doneToday(S, c, T); if (e && confirm('Undo today’s completion?')) addEvent({ type: 'undo', cat: c, n: e.n, date: T }); }
-  else if (a === 'resched') {
+  if (a === 'undo') {
+    if (await ask('Undo this?', `${c === 'edu' ? 'Study · Day ' + d.n : NAME[c]} will go back to “not done”.`, 'Yes, undo')) addEvent({ type: 'undo', cat: c, n: Number(d.n), date: T });
+    return;
+  }
+  if (a === 'clearres') { addEvent({ type: 'resched', cat: c, date: '', period: '' }); return toast('Back to the normal schedule'); }
+  if (a === 'resched') {
     const tm = addDays(T, 1);
-    modal(`<h3>Reschedule ${NAME[c]}</h3>` + [[T, 'evening', 'Today evening'], [tm, 'morning', 'Tomorrow morning'], [tm, 'evening', 'Tomorrow evening']].map(o => `<button class="btn" data-act="pick" data-c="${c}" data-date="${o[0]}" data-p="${o[1]}">${o[2]}</button>`).join('') + `<button class="btn ghost" data-act="pick" data-c="${c}" data-date="" data-p="">Back to automatic</button>`);
+    RS = { c, opts: [[T, 'evening', 'Later today (evening)'], [tm, 'morning', 'Tomorrow morning'], [tm, 'evening', 'Tomorrow evening']] };
+    return showSheet(`<h2>Move ${c === 'edu' ? 'today’s study' : NAME[c]} to…</h2>` + RS.opts.map((o, i) => `<button class="btn ghost" data-act="pick" data-i="${i}">${o[2]}</button>`).join('') + `<button class="btn ghost" data-act="close" style="border:0;color:var(--mu)">Cancel</button>`);
   }
-  else if (a === 'clearres') addEvent({ type: 'resched', cat: c, date: '', period: '' });
-  else if (a === 'pick') {
-    modal('');
-    if (c === 'edu' && d.date) {
-      const E = eduTask(S, T), left = EDU_N - E.done, nf = addDays(d.date, left - 1), late = diff(nf, E.deadline);
-      if (late > 0 && !confirm(`⚠ WARNING\nTarget finish now: ${nice(E.deadline)}\nAfter this reschedule: ${nice(nf)}  (+${late} day${late > 1 ? 's' : ''})\nEvery lost day makes failing the exam more likely.\n\nReschedule anyway?`)) return;
+  if (a === 'pick') {
+    const o = RS && RS.opts[Number(d.i)]; if (!o) return; const rc = RS.c; hideSheet();
+    if (rc === 'edu' && o[0] > T) {
+      const E = eduTask(S, T), nf = addDays(o[0], EDU_N - E.done - 1), late = diff(nf, E.deadline);
+      if (late > 0 && !(await ask('Warning: you will be late', `Your target finish: <b>${nice(E.deadline)}</b><br>After this move: <b>${nice(nf)}</b> (${plural(late, 'day')} late)<br><br>Every day lost makes it harder to be ready for the exam.`, 'Move anyway', true))) return;
     }
-    addEvent({ type: 'resched', cat: c, date: d.date, period: d.p });
+    addEvent({ type: 'resched', cat: rc, date: o[0], period: o[1] }); return toast('Moved ✓');
   }
-  else if (a === 'reset') { if (confirm(`Restart ${NAME[c]} at ${d.l} level with a new 75-day window starting today?`)) addEvent({ type: 'reset', cat: c, level: d.l, date: T }); }
-  else if (a === 'exam') addEvent({ type: 'exam', date: $('#ex').value });
-  else if (a === 'saveCfg') {
-    ['url', 'tok', 'r1', 'r2'].forEach(k => { const el = $('#' + k); if (el) { if (k === 'tok') DB.cfg.token = el.value.trim(); else DB.cfg[k] = el.value.trim(); } });
-    save(); sync(true); render();
+  if (a === 'reset') {
+    if (await ask(`Restart ${NAME[c]}?`, `A new 75-day round at <b>${d.l}</b> level starts today.`, 'Yes, restart', true)) addEvent({ type: 'reset', cat: c, level: d.l, date: T });
+    return;
   }
-  else if (a === 'notif') {
+  if (a === 'perm') {
     const LN = nativeLN();
-    if (LN) LN.requestPermissions().then(r => { alert('Notifications: ' + r.display); schedSoon(); });
-    else if ('Notification' in window) Notification.requestPermission().then(p => alert('Notifications: ' + p));
-    else alert('Notifications are not supported here.');
+    if (LN) { try { const r = await LN.requestPermissions(); NPERM = r.display; } catch (e) { } await scheduleNative(); render(); }
+    else if ('Notification' in window) { const p = await Notification.requestPermission(); NPERM = p === 'granted' ? 'granted' : p; render(); }
+    return;
   }
-  else if (a === 'export') { const u = URL.createObjectURL(new Blob([JSON.stringify(DB.events, null, 1)], { type: 'application/json' })); const l = document.createElement('a'); l.href = u; l.download = 'levelup-' + today() + '.json'; l.click(); }
+  if (a === 'test') {
+    const LN = nativeLN();
+    try {
+      if (LN) { await LN.schedule({ notifications: [{ id: 99, title: 'LevelUp', body: 'Test: your reminders work ✓', schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true } }] }); toast('Test comes in 5 seconds. You can leave the app.'); }
+      else if ('Notification' in window && Notification.permission === 'granted') { new Notification('LevelUp', { body: 'Test: your reminders work ✓' }); }
+      else toast('Allow notifications first');
+    } catch (e) { toast('Test failed: ' + (e.message || e)); }
+  }
 }
 
-document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'sd' || t.id === 'ex') { const el = $('#' + t.id + 'bs'); if (el) el.textContent = bsTxt(t.value); } });
-
-// ---------- sync ----------
-let syncing = false;
-async function sync(manual) {
-  if (!DB.cfg.url || syncing) return;
-  syncing = true;
+// ---------- automatic Google Sheet sync ----------
+let syncing = false, syncStart = 0, syncT = null;
+function syncSoon() { clearTimeout(syncT); syncT = setTimeout(() => sync(), 500); }
+async function httpPost(url, body) {
+  const CH = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.CapacitorHttp;
+  if (CH && CH.post) {
+    const r = await Promise.race([CH.post({ url, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, data: body, connectTimeout: 20000, readTimeout: 20000 }), new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), 25000))]);
+    let j = r.data; if (typeof j === 'string') { try { j = JSON.parse(j); } catch (e) { throw new Error('bad reply from Google'); } } return j;
+  }
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 25000);
+  try { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body, signal: ctl.signal }); return await r.json(); }
+  catch (e) { throw new Error(e.name === 'AbortError' ? 'timed out' : e.message); }
+  finally { clearTimeout(to); }
+}
+async function sync() {
+  if (!DB.cfg.token) { SYNC = 'none'; return false; }
+  if (syncing && Date.now() - syncStart < 30000) return false;
+  syncing = true; syncStart = Date.now(); let ok = false;
   try {
-    const S = reduce(), T = today();
-    const events = DB.events.filter(e => !DB.sent[e.id]);
-    const snap = S.start ? { ts: new Date().toISOString(), alerts: alerts(S, T).filter(a => a.lvl !== 'ok').map(a => a.text) } : null;
-    const r = await fetch(DB.cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: DB.cfg.token, device: DB.dev, cursor: DB.cursor, events, snapshot: snap }) });
-    const j = await r.json();
-    if (!j.ok) throw new Error(j.error || 'server error');
+    const S = reduce(), T = today(), events = DB.events.filter(e => !DB.sent[e.id]);
+    const snap = S.start ? { ts: new Date().toISOString(), alerts: alerts(S, T).map(a => a.title + ': ' + a.text) } : null;
+    const j = await httpPost(SHEET_URL, JSON.stringify({ token: DB.cfg.token, device: DB.dev, cursor: DB.cursor, events, snapshot: snap }));
+    if (!j || !j.ok) throw new Error((j && j.error) || 'server error');
     events.forEach(e => DB.sent[e.id] = 1);
     const have = new Set(DB.events.map(e => e.id));
-    (j.events || []).forEach(e => { if (e && e.id && !have.has(e.id)) { DB.events.push(e); have.add(e.id); } DB.sent[e.id] = 1; });
-    DB.cursor = j.cursor; DB.status = 'Synced ' + new Date().toLocaleTimeString(); save(); render();
-  } catch (err) { DB.status = 'Offline / not synced (' + err.message + '). Will retry.'; save(); if (manual) alert(DB.status); }
-  finally { syncing = false; const el = $('#syncst'); if (el) el.textContent = DB.status; }
+    (j.events || []).forEach(e => { if (e && e.id) { if (!have.has(e.id)) { DB.events.push(e); have.add(e.id); } DB.sent[e.id] = 1; } });
+    DB.cursor = j.cursor; DB.lastSync = Date.now(); DB.syncErr = ''; SYNC = 'ok'; ok = true;
+  } catch (err) { const m = String(err.message || err); DB.syncErr = m; SYNC = /secret/i.test(m) ? 'secret' : 'offline'; }
+  finally { syncing = false; BOOTING = false; save(); safeRender(); }
+  return ok;
 }
 window.addEventListener('online', () => sync());
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); sync(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); sync(); scheduleNative(); } });
+setInterval(() => { if (!document.hidden) sync(); }, 120000);
 
-// ---------- in-app reminders ----------
-function mins(hm) { const [h, m] = hm.split(':').map(Number); return h * 60 + m; }
+// ---------- reminders (native Android alarms; browser fallback) ----------
 const nativeLN = () => (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.LocalNotifications) || null;
 let schedT = null;
 function schedSoon() { clearTimeout(schedT); schedT = setTimeout(scheduleNative, 1200); }
-// Native Android alarms: re-planned on every change. Today's text is live; later days get a generic text and are refreshed each time the app opens.
+async function refreshPerm() {
+  const LN = nativeLN();
+  try { if (LN) NPERM = (await LN.checkPermissions()).display; else if ('Notification' in window) NPERM = Notification.permission; } catch (e) { }
+  if (TAB === 'set') safeRender();
+}
+function notifBody(S, T) { return alerts(S, T).filter(a => a.kind !== 'moved' && a.short).map(a => a.short).join(' · '); }
 async function scheduleNative() {
   const LN = nativeLN(); if (!LN) return;
   try {
     const S = reduce(); if (!S.start) return;
-    let p = await LN.checkPermissions();
-    if (p.display !== 'granted') { if (DB.askedPerm) return; DB.askedPerm = 1; save(); p = await LN.requestPermissions(); if (p.display !== 'granted') return; }
-    const pend = await LN.getPending(); if (pend.notifications.length) await LN.cancel({ notifications: pend.notifications });
-    const T = today(), A = alerts(S, T).filter(a => a.lvl !== 'ok').map(a => a.text), list = []; let id = 1;
+    let p = await LN.checkPermissions(); NPERM = p.display;
+    if (String(p.display).startsWith('prompt') && !DB.askedPerm) { DB.askedPerm = 1; save(); p = await LN.requestPermissions(); NPERM = p.display; }
+    if (NPERM !== 'granted') { DB.notifStatus = 'Notifications are off, so no reminders can be shown.'; save(); return; }
+    await LN.cancel({ notifications: Array.from({ length: 40 }, (_, i) => ({ id: i + 1 })) });
+    const T = today(), body = notifBody(S, T), list = []; let id = 1;
     for (let i = 0; i < 10; i++) {
       for (const k of ['r1', 'r2']) {
         const [h, m] = DB.cfg[k].split(':').map(Number), at = parse(addDays(T, i)); at.setHours(h, m, 0, 0);
         if (at <= new Date()) continue;
-        if (i === 0 && !A.length) continue;
-        list.push({ id: id++, title: 'LevelUp', body: i === 0 ? A.join('\n') : 'Check today’s study, your workout and any missed tasks.', schedule: { at, allowWhileIdle: true } });
+        if (i === 0 && !body) continue;       // everything for today is done: stay quiet
+        list.push({ id: id++, title: 'LevelUp', body: i === 0 ? body : 'Open LevelUp to see today’s study and workout.', schedule: { at, allowWhileIdle: true } });
       }
     }
     if (list.length) await LN.schedule({ notifications: list });
-  } catch (e) { }
+    DB.notifStatus = list.length ? `${plural(list.length, 'reminder')} planned. Next: ${FULLD[list[0].schedule.at.getDay()]} ${clock(list[0].schedule.at)}.` : 'Nothing pending, so no reminders are planned.';
+    save();
+  } catch (e) { DB.notifStatus = 'Could not plan reminders: ' + (e && e.message || e); save(); }
+  if (TAB === 'set') safeRender();
 }
-function tick() {
+function tick() {   // browser only
   if (nativeLN()) return;
   const S = reduce(); if (!S.start) return;
   const T = today(), n = new Date(), nm = n.getHours() * 60 + n.getMinutes();
   ['r1', 'r2'].forEach(k => {
-    const key = T + k, t = mins(DB.cfg[k]);
-    if (nm >= t && nm - t < 180 && !DB.shown[key]) {
-      DB.shown[key] = 1; save();
-      const A = alerts(S, T).filter(a => a.lvl !== 'ok');
-      if (A.length && 'Notification' in window && Notification.permission === 'granted') navigator.serviceWorker.ready.then(r => r.showNotification('LevelUp', { body: A.map(a => a.text).join('\n'), icon: 'icon.svg', tag: key }));
-    }
+    const key = T + k, [h, m] = DB.cfg[k].split(':').map(Number), t = h * 60 + m, body = notifBody(S, T);
+    if (nm >= t && nm - t < 180 && !DB.shown[key]) { DB.shown[key] = 1; save(); if (body && 'Notification' in window && Notification.permission === 'granted') new Notification('LevelUp', { body }); }
   });
 }
 setInterval(tick, 30000);
 
 // ---------- boot ----------
+buildShell();
 if ('serviceWorker' in navigator && !window.Capacitor) navigator.serviceWorker.register('sw.js').catch(() => { });
-render(); sync(); tick();
+refreshPerm(); render(); sync(); tick(); scheduleNative();
