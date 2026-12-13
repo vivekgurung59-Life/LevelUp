@@ -202,8 +202,10 @@ function fitTask(S, c, T) {
   const achieved = c !== 'walk' && done >= need;
   const step = achieved ? LAD[c] - 1 : k + cy.off;
   const occ = new Set(Object.keys(S.over).filter(x => x !== c && S.over[x].date >= T).map(x => S.over[x].date));
+  if (S.log.some(x => x.cat !== 'edu' && x.date === T && !x.old)) occ.add(T);   // one workout per day: another one is already done today
   const ov = S.over[c];
-  const due = ov && ov.date >= T ? ov.date : nthSlot(c, dt ? addDays(T, 1) : T, 0, occ);
+  const lo = dt ? addDays(T, 1) : T, from = cy.from > lo ? cy.from : lo;        // nothing is due before Day 1
+  const due = ov && ov.date >= T && ov.date >= cy.from ? ov.date : nthSlot(c, from, 0, occ);
   let behind = 0;
   if (!achieved && c !== 'walk') while (behind < 60 && nthSlot(c, cy.from, k + behind) < T) behind++;
   const deadline = c === 'walk' ? null : addDays(cy.from, 74);
@@ -330,11 +332,11 @@ function welcomeView() {
 function loadingView() { return `<div class="center"><h1>LevelUp</h1><p class="sub">Loading your data from Google Sheet…</p></div>`; }
 
 function hero(S, T) {
-  const dayN = Math.max(1, diff(T, S.start) + 1), left = diff(addDays(S.start, 74), T), b = toBS(T), d = parse(T);
+  const dayN = Math.max(1, diff(T, S.start) + 1), left = diff(addDays(S.start, 74), T), b = toBS(T), d = parse(T), before = diff(T, S.start) < 0;
   const pill = SYNC === 'ok' ? ['ok', 'Saved'] : SYNC === 'busy' ? ['warn', 'Saving…'] : SYNC === 'secret' || SYNC === 'none' ? ['bad', 'Not connected'] : ['warn', 'Offline'];
   return `<div class="hero"><div class="top"><span class="sub">${FULLD[dow(T)]}</span><span class="pill ${pill[0]}" data-tab="set">${pill[1]}</span></div>
     <h1>${b ? b.d + ' ' + BSM[b.m] + ' ' + b.y : nice(T)}</h1>
-    <div class="sub">${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()} · Day ${Math.min(dayN, 75)} of 75${left > 0 ? ' · ' + plural(left, 'day') + ' left' : ''}</div>${bar(dayN / 75 * 100, 'b')}</div>`;
+    <div class="sub">${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()} · ${before ? 'Day 1 starts ' + nice(S.start) : 'Day ' + Math.min(dayN, 75) + ' of 75' + (left > 0 ? ' · ' + plural(left, 'day') + ' left' : '')}</div>${bar(before ? 0 : dayN / 75 * 100, 'b')}</div>`;
 }
 function vToday(S, T) {
   const E = eduTask(S, T), tasks = FIT.map(c => fitTask(S, c, T));
@@ -361,7 +363,7 @@ function vToday(S, T) {
       ${t.behind > 0 && !t.achieved ? `<div class="alert">${plural(t.behind, 'session')} missed.${t.late ? ' Target is now ' + plural(t.late, 'day') + ' after the deadline.' : ''}</div>` : ''}
       <div class="btns"><button class="btn green" data-act="done" data-c="${c}">Done</button><button class="btn ghost" data-act="resched" data-c="${c}">Reschedule</button></div>`);
   });
-  if (!shown) h += card('', S.log.some(x => x.date === T) ? `<h2>All done for today 🎉</h2><p class="sub">Nice work. Rest, eat well, and see you next time.</p>` : `<h2>Nothing is due right now</h2><p class="sub">Check Coming up below.</p>`);
+  if (!shown) h += card('', S.log.some(x => x.date === T) ? `<h2>All done for today 🎉</h2><p class="sub">Nice work. Rest, eat well, and see you next time.</p>` : diff(T, S.start) < 0 ? `<h2>Your plan starts ${nice(S.start)}</h2><p class="sub">Nothing is due before Day 1. Rest up and get ready.</p>` : `<h2>Nothing is due right now</h2><p class="sub">Check Coming up below.</p>`);
   // coming up
   const next = [];
   if (!E.complete && !(E.avail && !E.future)) { const w = E.future ? E.ov.date : (E.planned > T ? E.planned : addDays(T, 1)); next.push({ w, name: 'Study', sub: `Day ${E.d} · ${E.item.title}` }); }
@@ -515,15 +517,15 @@ async function act(a, d) {
 let syncing = false, syncStart = 0, syncT = null;
 function syncSoon() { clearTimeout(syncT); syncT = setTimeout(() => sync(), 500); }
 async function httpPost(url, body) {
-  const CH = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.CapacitorHttp;
-  if (CH && CH.post) {
-    const r = await Promise.race([CH.post({ url, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, data: body, connectTimeout: 20000, readTimeout: 20000 }), new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), 25000))]);
-    let j = r.data; if (typeof j === 'string') { try { j = JSON.parse(j); } catch (e) { throw new Error('bad reply from Google'); } } return j;
-  }
-  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 25000);
-  try { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body, signal: ctl.signal }); return await r.json(); }
-  catch (e) { throw new Error(e.name === 'AbortError' ? 'timed out' : e.message); }
+  const hdr = { 'Content-Type': 'text/plain;charset=utf-8' };
+  const parseJ = x => { if (x && typeof x === 'object') return x; try { return JSON.parse(x); } catch (e) { throw new Error('bad reply: ' + String(x).replace(/\s+/g, ' ').slice(0, 70)); } };
+  let err1; const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 25000);
+  try { const r = await fetch(url, { method: 'POST', headers: hdr, body, signal: ctl.signal }); return parseJ(await r.text()); }   // the route that already worked on your phone
+  catch (e) { err1 = e; }
   finally { clearTimeout(to); }
+  const CH = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.CapacitorHttp;
+  if (CH && CH.post) { const r = await CH.post({ url, headers: hdr, data: body, connectTimeout: 20000, readTimeout: 20000 }); return parseJ(r.data); }
+  throw new Error(err1 && err1.name === 'AbortError' ? 'timed out' : (err1 && err1.message) || 'network error');
 }
 async function sync() {
   if (!DB.cfg.token) { SYNC = 'none'; return false; }
