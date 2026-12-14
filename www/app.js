@@ -643,19 +643,19 @@ function pageHint(x) {
 }
 function parseJson(x) { if (x && typeof x === 'object') return x; try { return JSON.parse(x); } catch (e) { throw new Error('bad reply: ' + pageHint(x)); } }
 async function fetchText(url, opt) {
-  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 25000);
-  try { const r = await fetch(url, Object.assign({}, opt || {}, { signal: ctl.signal })); return await r.text(); }
-  catch (e) { throw new Error(e && e.name === 'AbortError' ? 'timed out' : (e && e.message) || 'network error'); }
+  opt = opt || {}; let e1, e2;
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 20000);
+  try { const r = await fetch(url, Object.assign({}, opt, { signal: ctl.signal })); return await r.text(); }
+  catch (e) { e1 = e && e.name === 'AbortError' ? 'timed out' : (e && e.message) || 'network error'; }
   finally { clearTimeout(to); }
-}
-async function viaPost(body) {
-  try { return parseJson(await fetchText(SHEET_URL, { method: 'POST', headers: HDR, body })); }
-  catch (e1) {
-    const CH = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.CapacitorHttp;
-    if (CH && CH.post && !/timed out/.test(e1.message)) { try { const r = await CH.post({ url: SHEET_URL, headers: HDR, data: body, connectTimeout: 20000, readTimeout: 20000 }); return parseJson(r.data); } catch (e2) { } }
-    throw e1;
+  const CH = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.CapacitorHttp;     // second route: the phone's own network layer
+  if (CH && CH.request) {
+    try { const r = await CH.request({ url, method: opt.method || 'GET', headers: opt.headers || {}, data: opt.body, connectTimeout: 20000, readTimeout: 20000 }); return typeof r.data === 'string' ? r.data : JSON.stringify(r.data); }
+    catch (e) { e2 = (e && e.message) || String(e); }
   }
+  throw new Error(e1 + (e2 ? ' · phone route: ' + e2 : ''));
 }
+async function viaPost(body) { return parseJson(await fetchText(SHEET_URL, { method: 'POST', headers: HDR, body })); }
 async function viaGet(p) {        // second route: the same message as a plain web address, a few records at a time
   const evs = (p.events || []).slice(); let j = null;
   do {
