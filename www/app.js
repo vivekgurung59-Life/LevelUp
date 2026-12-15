@@ -3,7 +3,7 @@
    Events sync to a Google Sheet through an Apps Script web app (Code.gs). */
 
 // ---------- helpers ----------
-const LS = 'levelup_v1', DAY = 864e5;
+const LS = 'levelup_v2', DAY = 864e5;
 const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
 const fmt = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
@@ -45,6 +45,9 @@ const PULL = [['Standard Pull-Up', 5], ['Standard Chin-Up', 5], ['Close Neutral 
 const LAD = { run: RUN.length, push: 10, pull: 10 };            // sessions from beginner to full target (10 weekly slots always fit inside 75 days)
 const LEVEL_OFF = { beginner: 0, intermediate: 5 };
 const pct = k => 25 + 75 * Math.min(Math.max(k, 0), 9) / 9;      // session 1 = your current 25%, session 10 = 100%
+const PUSHC = ['Hands shoulder-width, body in one straight line, chest to the floor.', 'Fists on the floor, wrists straight. Lower slowly.', 'Hands wide. Lower toward one hand while the other arm stays straight.', 'Hands close to your head, elbows tucked in. Lower with control.', 'Thumbs and index fingers touch under the chest, making a diamond.', 'Feet on a chair or bed, hands on the floor, body straight.', 'Hips high like an upside-down V. Lower your head toward the floor.', 'Hands on a table or bench. Easier angle, keep the body straight.', 'Hands on two books or blocks so the chest goes deeper than the hands.', 'Fingers point toward your feet, elbows close to the body.'];
+const PULLC = ['Overhand grip, a little wider than the shoulders. Chin over the bar.', 'Underhand grip, shoulder-width. Chin over the bar.', 'Palms facing each other, hands close. Chin over the bar.', 'Wide neutral grip. Pull your chest toward the bar.', 'Body angled under a low bar. Pull your chest to the bar.', 'Underhand grip on a low bar. Pull your chest to the bar.', 'Support on parallel bars. Lower until elbows are at 90°, push up.', 'Hang with palms facing each other. Shoulders active, no swinging.'];
+const mmss = m => Math.floor(m) + ':' + pad(Math.round((m % 1) * 60));
 const TARGET = { run: '5 km nonstop in 30:00', push: 'Full routine: 10 patterns × 4 × 15', pull: 'Full routine: 8 patterns' };
 function repsAt(c, step) { const p = pct(step), P = c === 'push' ? PUSH : PULL; return P.map(([n, b, u]) => u ? Math.max(5, Math.round(b * p / 100 / 5) * 5) : Math.max(1, Math.round(b * p / 100))); }
 
@@ -53,17 +56,18 @@ function detail(c, step) {
   if (c === 'run') {
     const s = Math.min(step, L - 1), r = RUN[s], nx = RUN[s + 1];
     return { title: r[0], tip: r[1], km: r[2], sess: s + 1, of: L, pct: Math.round(r[2] / 5 * 100), nextTxt: nx ? 'Next session: ' + nx[0] : 'This is the target level 🎯',
-      lines: ['Warm-up: 5 min brisk walk', 'Main set: ' + r[0], s === L - 1 ? 'Checkpoints: 6:00 / 12:00 / 18:00 / 24:00 / 30:00' : 'Keep the pace easy and even', 'Cool-down: 5 min walk + light stretch'] };
+      lines: ['Warm-up: 5 min brisk walk', 'Main set: ' + r[0], s === L - 1 ? 'Checkpoints: 6:00 / 12:00 / 18:00 / 24:00 / 30:00' : 'Keep the pace easy and even', 'Cool-down: 5 min walk + light stretch'],
+      cues: ['Walk briskly and swing your arms.', s >= 5 ? `${r[2]} km at 6:00 per km takes about ${mmss(r[2] * 6)}. Hold an even pace.` : 'Pace about 6:00 per km. The walking breaks are part of the plan.', s === L - 1 ? 'Check your watch at every kilometre.' : 'You should be able to speak short sentences.', 'Walk until your breathing is normal, then stretch calves, thighs and hips.'] };
   }
   if (c === 'walk') {
     const w = Math.floor(step / 4), warm = Math.min(5, 3 + Math.floor(w / 3)), brisk = Math.min(25, 15 + w), cool = Math.min(5, 2 + Math.floor(w / 3));
-    return { title: `Walk ${warm + brisk + cool} min`, tip: 'Brisk = breathing deeper, talking takes effort, no gasping.', lines: [`Warm-up: ${warm} min easy`, `Brisk walk: ${brisk}${brisk >= 25 ? '+' : ''} min`, `Cool-down: ${cool} min + light stretches`] };
+    return { title: `Walk ${warm + brisk + cool} min`, tip: 'Brisk = breathing deeper, talking takes effort, no gasping.', lines: [`Warm-up: ${warm} min easy`, `Brisk walk: ${brisk}${brisk >= 25 ? '+' : ''} min`, `Cool-down: ${cool} min + light stretches`], cues: ['Start slowly to loosen your joints.', 'Breathing deeper, talking takes a little effort, no gasping.', 'Slow down gradually, then do light stretches.'] };
   }
   const s = Math.min(step, L - 1), p = pct(s), P = c === 'push' ? PUSH : PULL, v = repsAt(c, s);
   const lines = P.map(([n, b, u], i) => `${i + 1}. ${n}: 4 × ${v[i]}${u ? ' s' : ''}`);
   const nv = s < L - 1 ? repsAt(c, s + 1) : null;
   return { title: `${Math.round(p)}% of the full routine`, tip: 'Rest 60–90 s between sets. Stop a set if form breaks; the session counts when you finish the listed work.', sess: s + 1, of: L, pct: Math.round(p),
-    nextTxt: nv ? `Next session: ${Math.round(pct(s + 1))}% (${nv[0]} reps per set)` : 'This is the target level 🎯', lines };
+    nextTxt: nv ? `Next session: ${Math.round(pct(s + 1))}% (${nv[0]} reps per set)` : 'This is the target level 🎯', lines, cues: c === 'push' ? PUSHC : PULLC };
 }
 
 // Education: 75 days × 2 h, ordered by marks/hours (Set 6, Trig 13, Algebra 16, Calculus 22, Coordinate 15, Revision 3).
@@ -154,14 +158,12 @@ const EDU = []; UN.forEach(([unit, book, items]) => items.forEach(s => { const [
 const EDU_N = EDU.length; // 75
 
 // ---------- storage / events ----------
-const SHEET_URL = 'https://script.google.com/macros/s/AKfycbzyhpp_C3zCNm2-aXTeJE2FSS7agD4QInkeFcUu0CFp3vQObUffCMdl_AFzn1nbWWc/exec';
 const FULLD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function load() { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch (e) { return {}; } }
 let DB = load();
 DB.events = DB.events || [];
-DB.cfg = Object.assign({ token: '', r1: '09:00', r2: '19:00', offline: false }, DB.cfg || {});
-delete DB.cfg.url;
+DB.cfg = Object.assign({ token: '', url: '', r1: '09:00', r2: '19:00', offline: false }, DB.cfg || {});
 DB.checks = DB.checks || {}; DB.cursor = DB.cursor || 0; DB.sent = DB.sent || {}; DB.shown = DB.shown || {}; DB.dev = DB.dev || uid();
 const save = () => { try { localStorage.setItem(LS, JSON.stringify(DB)); } catch (e) { } };
 let SYNC = DB.cfg.token ? 'busy' : 'none', BOOTING = !!DB.cfg.token && !DB.events.length, NPERM = 'unknown', TAB = 'today', LASTTAB = '';
@@ -315,6 +317,9 @@ input{width:100%;padding:14px;border-radius:14px;border:2px solid var(--line);ba
 .tools{display:flex;gap:10px;margin:14px 0 0}.tools .sm{flex:1}
 .btns .sm{flex:1}
 .rung{padding:10px 0;border-bottom:1px solid var(--line)}.rung:last-child{border:0}.rung.dn{opacity:.55}.rung.cur{color:var(--green)}
+.chk .t{display:block}.chk small{display:block;color:var(--mu);font-size:14px;line-height:1.3;margin-top:2px}
+textarea{width:100%;min-height:110px;padding:14px;border-radius:14px;border:2px solid var(--line);background:#0b1426;color:var(--tx);font:16px system-ui,Roboto,sans-serif;resize:vertical}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin:0 0 16px}.wk{background:var(--card);border-radius:14px;padding:8px 0 2px;text-align:center;font-size:12px;color:var(--mu)}.wk i{display:block;font-style:normal;font-size:20px;margin:2px 0}.wk b{display:block;height:18px;color:var(--green)}.wk.td{box-shadow:inset 0 0 0 2px var(--blue);color:var(--tx)}.wk.dn{background:#0d4a3b;color:#6ee7b7}
 .big2{font-size:54px;font-weight:800;line-height:1.05}
 .kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0}
 #timer{display:none;position:fixed;top:62px;left:16px;right:16px;max-width:528px;margin:0 auto;background:#16336b;color:#e0efff;border-radius:16px;padding:8px 8px 8px 16px;z-index:7;align-items:center;justify-content:space-between;font-weight:700;font-size:18px}
@@ -351,8 +356,8 @@ const buzz = () => { try { navigator.vibrate && navigator.vibrate(25); } catch (
 
 // ---------- views ----------
 function setupView() {
-  return card('', `<h1>LevelUp</h1><p class="sub">Connect your Google Sheet once. After that everything you tap is saved there by itself.</p>
-    <label>Your secret word (the one you put in the Google Sheet script)</label><input id="tok" autocomplete="off" autocapitalize="off" placeholder="secret word">
+  return card('', `<h1>LevelUp</h1><h2>Connect your Google Sheet</h2><p class="sub">Open your Google Sheet, go to the <b>Connect</b> tab, copy the connection code and paste it below. You do this only once. After that everything you tap is saved there by itself.</p>
+    <label>Connection code</label><textarea id="code" autocomplete="off" autocapitalize="off" placeholder="Paste the code here"></textarea>
     <div class="sub small" id="serr"></div>
     <button class="btn" data-act="connect">Connect</button><button class="btn ghost" data-act="skip">Skip for now</button>`);
 }
@@ -375,6 +380,23 @@ function fitLevel(S, c) {            // where you stand NOW against the target
   if (c === 'run') { const km = last < 0 ? 0.5 : RUN[Math.min(last, LAD.run - 1)][2]; return { now: km, pct: Math.round(km / 5 * 100), txt: km + ' km' }; }
   const p = Math.round(last < 0 ? 25 : pct(last)); return { now: p, pct: p, txt: p + '%' };
 }
+function studySteps(it) {
+  const w = where(it);
+  if (it.test) return [['Close the book', 'This is a closed-book test. No notes.'], ['Solve the test questions', 'Work on paper, exam style. Do not stop to look things up.'], ['Mark yourself honestly', 'Check every answer against the book.'], ['Redo every mistake', 'Write the correct method next to each one.']];
+  if (it.unit === 'Revision') return [['Gather your formula sheets and past papers', 'Everything on the desk before you start.'], ['Solve the questions under time', 'Use a timer. Treat it like the real exam.'], ['Mark yourself', 'Note the topics where you lost marks.'], ['Fix the weak topics', 'Go back to those days in the Plan tab.']];
+  return [[`Read ${w}`, 'Read slowly once. Underline definitions and formulas.'], ['Work the book examples', 'Cover the solution, try it yourself, then compare.'], ['Do the practice questions', 'Attempt every question. Mark the ones you could not solve.'], ['Write the key formulas on one page', 'This becomes your formula sheet for the exam.'], ['Re-try the marked questions', 'Finish the session by fixing the mistakes.']];
+}
+function weekStrip(S, T) {
+  let st = T; while (dow(st) !== 0) st = addDays(st, -1);
+  return `<div class="week">` + [0, 1, 2, 3, 4, 5, 6].map(i => { const d = addDays(st, i), c = FIT.find(x => WEEK[x].includes(dow(d))), dn = S.log.some(x => x.cat !== 'edu' && x.date === d && !x.old), past = d < T && d >= S.start;
+    return `<div class="wk ${dn ? 'dn' : d === T ? 'td' : ''}"><span>${DAYN[dow(d)]}</span><i>${ICON[c]}</i><b>${dn ? '✓' : past ? '–' : ''}</b></div>`; }).join('') + `</div>`;
+}
+function targetsCard(S, T) {
+  const E = eduTask(S, T), lv = { run: fitLevel(S, 'run'), push: fitLevel(S, 'push'), pull: fitLevel(S, 'pull') }, sp = Math.round(S.edu.size / EDU_N * 100);
+  const rows = [['📚 Study', sp, `${S.edu.size} of ${EDU_N} days`], ['🏃 Running', lv.run.pct, `${lv.run.txt} of 5 km`], ['💪 Pushups', lv.push.pct, lv.push.txt + ' of full routine'], ['🧗 Pullups', lv.pull.pct, lv.pull.txt + ' of full routine']];
+  const overall = Math.round(rows.reduce((a, r) => a + r[1], 0) / 4);
+  return `<h3 class="gh">Your targets · ${overall}%</h3>` + card('', rows.map(r => `<div class="line" style="border:0;padding:6px 0 0"><b>${r[0]}</b><span class="sub small">${r[2]}</span></div>${bar(r[1], r[0].includes('Study') ? 'b' : '')}`).join(''));
+}
 function streak(S, T) { const days = new Set(S.log.filter(x => x.cat === 'edu').map(x => x.date)); let d = days.has(T) ? T : addDays(T, -1), n = 0; while (days.has(d)) { n++; d = addDays(d, -1); } return n; }
 const schedLine = t => t.achieved ? 'Target reached 🎯' : (t.behind > 0 ? `${plural(t.behind, 'session')} behind · finish ${nice(t.finish)}${t.late ? ' (' + plural(t.late, 'day') + ' late)' : ''}` : `On schedule · target by ${nice(t.finish)}`);
 function ladderHtml(S, c) {
@@ -388,10 +410,10 @@ function ladderHtml(S, c) {
 }
 function vToday(S, T) {
   const E = eduTask(S, T), tasks = FIT.map(c => fitTask(S, c, T));
-  let h = hero(S, T), shown = 0;
-  if (SYNC === 'secret' || (SYNC === 'none' && !DB.cfg.offline)) h += `<div class="note bad" data-tab="set"><b>Not saving to Google Sheet</b><div class="sub">Tap here and type your secret word.</div></div>`;
+  let h = hero(S, T) + weekStrip(S, T), shown = 0;
+  if (SYNC === 'secret' || (SYNC === 'none' && !DB.cfg.offline)) h += `<div class="note bad" data-tab="set"><b>Not saving to Google Sheet</b><div class="sub">Tap here and paste your connection code.</div></div>`;
   if (E.complete) {
-    h += card('', `<div class="chip blue">STUDY</div><h2>Education 100% complete 🎉</h2><p class="sub">You finished the whole course. Well done! Next step: add skills and self-help books.</p>`); shown++;
+    h += card('', `<div class="chip blue">STUDY</div><div class="big2">🏆</div><h2>Education 100% complete 🎉</h2><p class="sub">You finished all ${EDU_N} study days. Congratulations, you are exam ready. Be proud of the discipline it took.</p><div class="alert w">Level up next: add new skills and self-help books to study. Ask Claude to build the upgrade whenever you are ready.</div>`); shown++;
   } else if (E.future) {
     h += card('', `<div class="chip blue">STUDY</div><h2>Moved to ${nice(E.ov.date)}</h2><p class="sub">${cap(E.ov.period)}. New finish date: ${nice(E.finish)}${E.late ? ' (' + plural(E.late, 'day') + ' late)' : ''}.</p><button class="btn ghost" data-act="clearres" data-c="edu">Bring it back to today</button>`); shown++;
   } else if (E.avail) {
@@ -399,6 +421,7 @@ function vToday(S, T) {
     h += card(E.behind > 0 ? 'bad' : '', `<div class="chip blue">STUDY · DAY ${E.d} OF 75</div>
       <h2>${esc(it.title)}</h2><div class="sub">${esc(it.unit)}</div>
       <p><b>${esc(where(it))}</b></p><p class="sub">${esc(it.what)}</p><p class="sub">About 2 hours${it.test ? ' · closed-book test' : ''}${sk ? ' · 🔥 ' + plural(sk, 'day') + ' streak' : ''}</p>
+      <div class="chks">${studySteps(it).map((l, i) => { const on = (DB.checks[T + '|edu'] || []).includes(i); return `<button class="chk ${on ? 'on' : ''}" data-act="tick" data-c="edu" data-i="${i}"><span class="bx">${on ? '✓' : ''}</span><span><span class="t">${esc(l[0])}</span><small>${esc(l[1])}</small></span></button>`; }).join('')}</div>
       ${E.behind > 0 ? `<div class="alert">${plural(E.behind, 'day')} behind. Finish date moves from ${nice(E.deadline)} to ${nice(E.finish)}${E.late ? ' (' + plural(E.late, 'day') + ' late)' : ''}.</div>` : ''}
       <div class="tools"><button class="sm" data-act="focus">⏱ 25-minute focus timer</button></div>
       <div class="btns"><button class="btn" data-act="done" data-c="edu">Done</button><button class="btn ghost" data-act="resched" data-c="edu">Reschedule</button></div>`); shown++;
@@ -408,7 +431,7 @@ function vToday(S, T) {
     h += card(t.behind > 0 && !t.achieved ? 'bad' : '', `<div class="chip green">WORKOUT${c === 'walk' && dow(T) === 6 ? ' · SATURDAY MUST' : ''}</div>
       <h2>${NAME[c]}</h2><p><b>${esc(d.title)}</b>${t.ov && t.ov.date === T ? ' <span class="sub">· this evening</span>' : ''}</p>
       ${d.sess ? `<div class="sub">Session ${d.sess} of ${d.of} · ${c === 'run' ? d.km + ' km of your 5 km target' : d.pct + '% of the full routine'}</div>${bar(d.pct)}<div class="sub small">${esc(d.nextTxt)}</div>` : ''}
-      <div class="chks">${d.lines.map((l, i) => `<button class="chk ${ck.has(i) ? 'on' : ''}" data-act="tick" data-c="${c}" data-i="${i}"><span class="bx">${ck.has(i) ? '✓' : ''}</span><span>${esc(l)}</span></button>`).join('')}</div>
+      <div class="chks">${d.lines.map((l, i) => `<button class="chk ${ck.has(i) ? 'on' : ''}" data-act="tick" data-c="${c}" data-i="${i}"><span class="bx">${ck.has(i) ? '✓' : ''}</span><span><span class="t">${esc(l)}</span>${d.cues && d.cues[i] ? `<small>${esc(d.cues[i])}</small>` : ''}</span></button>`).join('')}</div>
       ${c === 'push' || c === 'pull' ? `<div class="tools"><button class="sm" data-act="rest" data-s="60">⏱ Rest 60 s</button><button class="sm" data-act="rest" data-s="90">⏱ Rest 90 s</button></div>` : ''}
       <div class="sub small" style="margin-top:12px">${esc(d.tip)}</div>
       ${t.achieved ? '<div class="alert w">Target reached 🎯 This keeps you at the final level.</div>' : ''}
@@ -423,6 +446,7 @@ function vToday(S, T) {
   tasks.filter(t => !t.today).forEach(t => next.push({ w: t.due, name: NAME[t.c], sub: t.ov && t.ov.date >= T ? 'Moved · ' + t.ov.period : (t.d.sess ? `Session ${t.d.sess} of ${t.d.of} · ${t.c === 'run' ? t.d.km + ' km' : t.d.pct + '%'}` : '') }));
   next.sort((a, b) => a.w < b.w ? -1 : a.w > b.w ? 1 : 0);
   if (next.length) h += `<h3 class="gh">Coming up</h3>` + card('', next.slice(0, 4).map(x => `<div class="line"><div><b>${x.name}</b>${x.sub ? `<div class="sub small">${esc(x.sub)}</div>` : ''}</div><span class="when"><b>${relDay(x.w, T)}</b><span class="sub small">${adShort(x.w)}</span></span></div>`).join(''));
+  h += targetsCard(S, T);
   return h;
 }
 function vPlan(S, T) {
@@ -475,27 +499,27 @@ function vProg(S, T) {
   h += `<h3 class="gh">Done so far</h3>` + card('', rec.length ? rec.map(x => `<div class="line"><div><b>${x.cat === 'edu' ? 'Study · Day ' + x.n : NAME[x.cat]}</b><div class="sub small">${nice(x.date)}</div></div>${x.date === T && !x.old ? `<button class="sm" data-act="undo" data-c="${x.cat}" data-n="${x.n}">Undo</button>` : ''}</div>`).join('') : `<p class="sub">Nothing done yet. Your finished tasks will appear here.</p>`);
   return h;
 }
-const friendly = m => /wrong secret|secret/i.test(m) ? 'The secret word was not accepted.' : /busy/i.test(m) ? 'Google is busy for a moment.' : /old version/i.test(m) ? 'Your Google script is the old version.' : /timed out/i.test(m) ? 'Google took too long to answer.' : /bad reply/i.test(m) ? 'Google showed a web page instead of your script.' : /fetch|network|failed|load/i.test(m) ? 'Could not reach Google.' : 'Something went wrong.';
+const friendly = m => /wrong key|secret/i.test(m) ? 'The connection code was not accepted.' : /busy/i.test(m) ? 'Google is busy for a moment.' : /old version/i.test(m) ? 'Your Google script is the old version.' : /timed out/i.test(m) ? 'Google took too long to answer.' : /bad reply/i.test(m) ? 'Google showed a web page instead of your script.' : /fetch|network|failed|load/i.test(m) ? 'Could not reach Google.' : 'Something went wrong.';
 function pillState() {
   if (!DB.cfg.token) return ['bad', 'Not connected'];
-  if (SYNC === 'secret') return ['bad', 'Secret word needed'];
+  if (SYNC === 'secret') return ['bad', 'Reconnect needed'];
   if (SYNC === 'busy') return ['warn', 'Saving…'];
   if (SYNC === 'ok') return ['ok', '✓ Saved'];
   return navigator.onLine === false ? ['warn', 'Offline · saves later'] : ['warn', 'Not saved · retrying'];
 }
 function paintPill() { const p = $('#pill'); if (!p) return; const [c, t] = pillState(); p.className = 'pill ' + c; p.textContent = t; }
 function syncInfo() {
-  if (!DB.cfg.token) return { cls: 'bad', text: 'Not connected', sub: 'Type your secret word once. After that LevelUp saves everything to your Google Sheet by itself.' };
-  if (SYNC === 'secret') return { cls: 'bad', text: 'Secret word not accepted', sub: 'Type the same secret word that is in your Google Sheet script.' };
+  if (!DB.cfg.token) return { cls: 'bad', text: 'Not connected', sub: 'Paste your connection code once. After that LevelUp saves everything to your Google Sheet by itself.' };
+  if (SYNC === 'secret') return { cls: 'bad', text: 'Connection code not accepted', sub: 'Copy the code again from the Connect tab of your Google Sheet and paste it here.' };
   if (SYNC === 'busy') return { cls: 'warn', text: 'Saving…', sub: 'Sending your latest taps to the Sheet.' };
   if (SYNC === 'ok') return { cls: 'ok', text: '✓ Saved automatically', sub: 'Last saved at ' + clock(DB.lastSync) + '. Every tap goes to your Google Sheet by itself.' };
   const off = navigator.onLine === false;
   return { cls: 'warn', text: off ? 'No internet' : 'Not saved yet', sub: off ? 'Your taps are safe on this phone. They are saved to the Sheet when you are back online.' : friendly(DB.syncErr || '') + ' Your taps are safe on this phone and LevelUp tries again every 2 minutes.', detail: DB.syncErr, retry: true };
 }
 function vSet(S, T) {
-  const si = syncInfo(), form = `<label>Secret word</label><input id="tok" autocomplete="off" autocapitalize="off" value="${esc(DB.cfg.token)}"><button class="btn" data-act="saveSecret">Save</button>`;
+  const si = syncInfo(), form = `<label>Connection code</label><textarea id="code" autocomplete="off" autocapitalize="off" placeholder="Paste the code here"></textarea><button class="btn" data-act="saveSecret">Save</button>`;
   let h = `<h1>Settings</h1>`;
-  h += card('', `<h2>Google Sheet</h2><div class="stat ${si.cls}">${si.text}</div><p class="sub">${si.sub}</p>${si.detail ? `<p class="sub small">Details: ${esc(si.detail)}</p>` : ''}${si.retry ? '<button class="btn ghost" data-act="retry">Try again now</button>' : ''}` + (!DB.cfg.token || SYNC === 'secret' ? form : `<button class="btn ghost" data-act="secretSheet">Change secret word</button>`) + `<button class="btn ghost" data-act="diag">Check connection</button>`);
+  h += card('', `<h2>Google Sheet</h2><div class="stat ${si.cls}">${si.text}</div><p class="sub">${si.sub}</p>${si.detail ? `<p class="sub small">Details: ${esc(si.detail)}</p>` : ''}${si.retry ? '<button class="btn ghost" data-act="retry">Try again now</button>' : ''}` + (!DB.cfg.token || SYNC === 'secret' ? form : `<button class="btn ghost" data-act="secretSheet">Change connection code</button>`) + (DB.cfg.url ? `<button class="btn ghost" data-act="diag">Check connection</button>` : ''));
   h += card('', `<h2>Your 75 days</h2><p><b>Day 1: ${nice(S.start)}</b></p><p class="sub">Finish line: ${nice(addDays(S.start, 74))}</p><button class="btn ghost" data-act="changeStart">Change Day 1</button>`);
   const on = NPERM === 'granted';
   h += card('', `<h2>Reminders</h2><div class="stat ${on ? 'ok' : 'warn'}">${on ? '✓ Notifications are on' : NPERM === 'denied' ? 'Notifications are blocked' : 'Notifications are off'}</div>
@@ -505,7 +529,7 @@ function vSet(S, T) {
     <p class="sub small">${esc(DB.notifStatus || '')}</p><p class="sub small">If reminders do not appear: phone Settings → Apps → LevelUp → Battery → Unrestricted.</p>`);
   h += card('', `<h2>Restart an exercise</h2><p class="sub">After you reach the target, or lose track, start a new 75-day round at an easier level.</p>` +
     ['run', 'push', 'pull'].map(c => `<div class="line"><b>${NAME[c]}</b><span style="display:flex;gap:8px"><button class="sm" data-act="reset" data-c="${c}" data-l="beginner">Beginner</button><button class="sm" data-act="reset" data-c="${c}" data-l="intermediate">Middle</button></span></div>`).join(''));
-  return h + `<p class="sub small" style="text-align:center">LevelUp</p>`;
+  return h + `<p class="sub small" style="text-align:center">LevelUp v6 · saved to your own Google Sheet</p>`;
 }
 function render() {
   const S = reduce(), T = today(), app = $('#app'), nav = $('#nav');
@@ -548,18 +572,20 @@ async function act(a, d) {
   if (a === 'changeStart') return showSheet(`<h2>Change Day 1</h2><p class="sub">Your finished tasks stay. The whole schedule moves to the new date.</p><label>New Day 1</label><input type="date" id="nd" value="${S.start}"><div class="sub" id="ndbs">${bsTxt(S.start)}</div><button class="btn" data-act="saveStart">Save new Day 1</button><button class="btn ghost" data-act="close">Cancel</button>`);
   if (a === 'saveStart') { const v = $('#nd') && $('#nd').value; if (!v) return toast('Pick a date first'); hideSheet(); if (v !== S.start) { addEvent({ type: 'start', date: v, override: true }); toast('Day 1 changed ✓'); } return; }
   if (a === 'skip') { DB.cfg.offline = true; save(); return render(); }
-  if (a === 'secretSheet') return showSheet(`<h2>Change secret word</h2><p class="sub">Type the same secret word that is inside your Google script.</p><label>Secret word</label><input id="tok2" autocomplete="off" autocapitalize="off"><button class="btn" data-act="saveSecret2">Save</button><button class="btn ghost" data-act="close">Cancel</button>`);
+  if (a === 'secretSheet') return showSheet(`<h2>Change connection code</h2><p class="sub">Copy the code from the Connect tab of your Google Sheet and paste it here.</p><label>Connection code</label><textarea id="code2" autocomplete="off" autocapitalize="off" placeholder="Paste the code here"></textarea><button class="btn" data-act="saveSecret2">Save</button><button class="btn ghost" data-act="close">Cancel</button>`);
   if (a === 'diag') return diag();
   if (a === 'tick') { const key = T + '|' + c, L = DB.checks[key] || [], i = Number(d.i), at = L.indexOf(i); if (at >= 0) L.splice(at, 1); else L.push(i); DB.checks[key] = L; Object.keys(DB.checks).forEach(k => { if (diff(T, k.split('|')[0]) > 14) delete DB.checks[k]; }); save(); buzz(); return render(); }
   if (a === 'rest') return startTimer(Number(d.s), 'Rest', 'rest');
   if (a === 'focus') return startTimer(1500, 'Focus', 'focus');
   if (a === 'tstop') return stopTimer();
   if (a === 'connect' || a === 'saveSecret' || a === 'saveSecret2') {
-    const v = ((a === 'saveSecret2' ? $('#tok2') : $('#tok')) || { value: '' }).value.trim(); if (!v) { toast('Type your secret word first'); return; }
+    const raw = ((a === 'saveSecret2' ? $('#code2') : $('#code')) || { value: '' }).value.trim(); if (!raw) { toast('Paste your connection code first'); return; }
+    const cd = parseCode(raw);
+    if (!cd) { const e = $('#serr'); if (e) e.textContent = 'This does not look like the connection code. It has a long link starting with https://script.google.com and a long key.'; toast('That is not the connection code'); return; }
     if (a === 'saveSecret2') hideSheet();
-    DB.cfg.token = v; DB.cfg.offline = false; save(); toast('Connecting…');
+    DB.cfg.url = cd.url; DB.cfg.token = cd.key; DB.cfg.offline = false; save(); toast('Connecting…');
     const ok = await sync(true);
-    if (ok) toast('Connected ✓'); else if (SYNC === 'secret') { const e = $('#serr'); if (e) e.textContent = 'That secret word was not accepted. Check it and try again.'; toast('Secret word not accepted'); }
+    if (ok) toast('Connected ✓'); else if (SYNC === 'secret') { const e = $('#serr'); if (e) e.textContent = 'The code was not accepted. Copy it again from the Connect tab.'; toast('Code not accepted'); }
     else toast('Could not reach Google. Check internet.');
     return render();
   }
@@ -641,6 +667,10 @@ function pageHint(x) {
   const txt = s.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   return ((ti && ti[1].trim() ? ti[1].trim() + ' · ' : '') + txt).slice(0, 110) || s.replace(/\s+/g, ' ').slice(0, 70);
 }
+function parseCode(v) {
+  const m = String(v || '').match(/https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec/); if (!m) return null;
+  const k = (String(v).replace(m[0], ' ').match(/[A-Za-z0-9]{24,}/) || [])[0]; return k ? { url: m[0], key: k } : null;
+}
 function parseJson(x) { if (x && typeof x === 'object') return x; try { return JSON.parse(x); } catch (e) { throw new Error('bad reply: ' + pageHint(x)); } }
 async function fetchText(url, opt) {
   opt = opt || {}; let e1, e2;
@@ -655,12 +685,12 @@ async function fetchText(url, opt) {
   }
   throw new Error(e1 + (e2 ? ' · phone route: ' + e2 : ''));
 }
-async function viaPost(body) { return parseJson(await fetchText(SHEET_URL, { method: 'POST', headers: HDR, body })); }
+async function viaPost(body) { return parseJson(await fetchText(DB.cfg.url, { method: 'POST', headers: HDR, body })); }
 async function viaGet(p) {        // second route: the same message as a plain web address, a few records at a time
   const evs = (p.events || []).slice(); let j = null;
   do {
     const chunk = evs.splice(0, 4), q = Object.assign({}, p, { events: chunk, snapshot: evs.length ? null : p.snapshot });
-    j = parseJson(await fetchText(SHEET_URL + '?d=' + encodeURIComponent(JSON.stringify(q)), { method: 'GET' }));
+    j = parseJson(await fetchText(DB.cfg.url + '?d=' + encodeURIComponent(JSON.stringify(q)), { method: 'GET' }));
     if (!j || !j.ok) return j;
   } while (evs.length);
   return j;
@@ -674,14 +704,15 @@ async function callSheet(p) {
   catch (e2) { throw /old version/.test(e2.message) ? e2 : (/bad reply/.test(e1.message) ? e1 : e2); }
 }
 async function diag() {
+  if (!DB.cfg.url) return toast('Connect first');
   toast('Checking Google…');
   let body;
   try {
-    const j = parseJson(await fetchText(SHEET_URL + '?ping=1', { method: 'GET' }));
+    const j = parseJson(await fetchText(DB.cfg.url + '?ping=1', { method: 'GET' }));
     body = j && j.ok ? `<div class="stat ok">✓ Google script found</div><p class="sub">${j.v >= 2 ? 'It is the new version. Saving should work.' : 'But it is the OLD version. Paste the new Code.gs and deploy a <b>New version</b>.'}</p>` : `<div class="stat bad">Script answered with a problem</div><p class="sub">${esc((j && j.error) || 'unknown')}</p>`;
   } catch (e) {
     const m = String(e.message || e);
-    body = /bad reply/.test(m) ? `<div class="stat bad">Google showed a web page</div><p class="sub">It says: “${esc(m.replace(/^bad reply: /, ''))}”</p><p class="sub">Open your script → Deploy → Manage deployments → pencil → set <b>Who has access: Anyone</b> and Version: <b>New version</b> → Deploy.</p>` : `<div class="stat warn">Could not reach Google</div><p class="sub">${esc(m)}. Check your internet and try again.</p>`;
+    body = /bad reply/.test(m) ? `<div class="stat bad">Google showed a web page</div><p class="sub">It says: “${esc(m.replace(/^bad reply: /, ''))}”</p><p class="sub">This usually means the link in your connection code is not a live deployment, or access is not set to <b>Anyone</b>. Open your script → Deploy → Manage deployments and check.</p>` : `<div class="stat warn">Could not reach Google</div><p class="sub">${esc(m)}. Check your internet and try again.</p>`;
   }
   showSheet(`<h2>Connection check</h2>${body}<button class="btn" data-act="close">OK</button>`);
 }
@@ -700,7 +731,7 @@ async function sync() {
     const have = new Set(DB.events.map(e => e.id));
     (j.events || []).forEach(e => { if (e && e.id) { if (!have.has(e.id)) { DB.events.push(e); have.add(e.id); } DB.sent[e.id] = 1; } });
     DB.cursor = j.cursor; DB.lastSync = Date.now(); DB.syncErr = ''; SYNC = 'ok'; ok = true;
-  } catch (err) { const m = String(err.message || err); DB.syncErr = m; SYNC = /wrong secret/i.test(m) ? 'secret' : 'offline'; }
+  } catch (err) { const m = String(err.message || err); DB.syncErr = m; SYNC = /wrong key|wrong secret/i.test(m) ? 'secret' : 'offline'; }
   finally { syncing = false; BOOTING = false; save(); paintPill(); safeRender(); }
   return ok;
 }
